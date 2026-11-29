@@ -1,0 +1,12 @@
+#!/bin/sh
+# bookOS session: started by auto-login on tty1 (see /etc/inittab).
+# cage is a kiosk Wayland compositor: it drives the display through DRM/KMS,
+# reads input through libinput, and shows exactly one app, fullscreen.
+# seatd hands this unprivileged user access to the GPU and input devices.
+RUNDIR=/tmp/xdg-$(id -u)
+mkdir -p "$RUNDIR" && chmod 700 "$RUNDIR"
+export XDG_RUNTIME_DIR="$RUNDIR"
+export LIBSEAT_BACKEND=seatd
+export WLR_RENDERER=pixman          # CPU rendering: the VM GPU has no 3D
+export GDK_BACKEND=wayland
+exec cage -s -- /usr/local/bin/bookos-app >"$RUNDIR/session.log" 2>&1

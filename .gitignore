@@ -1,0 +1,10 @@
+cache/
+logs/
+
+# local Claude Code / mokata tooling (machine-specific paths)
+.claude/
+.mcp.json
+.mokata/
+books/
+__pycache__/
+*.pyc

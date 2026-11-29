@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Open book on paper: adaptive-icon foreground (108dp canvas, 66dp safe zone). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- left page -->
+    <path android:fillColor="#FFFFFF" android:strokeColor="#1A1A1A" android:strokeWidth="2.5"
+        android:strokeLineJoin="round"
+        android:pathData="M54,40 C47,35 39,34 31,35 L31,70 C39,69 47,70 54,75 Z" />
+    <!-- right page -->
+    <path android:fillColor="#FFFFFF" android:strokeColor="#1A1A1A" android:strokeWidth="2.5"
+        android:strokeLineJoin="round"
+        android:pathData="M54,40 C61,35 69,34 77,35 L77,70 C69,69 61,70 54,75 Z" />
+    <!-- text lines -->
+    <path android:strokeColor="#8A8A85" android:strokeWidth="1.6" android:strokeLineCap="round"
+        android:pathData="M36,44 L48,46 M36,50 L48,52 M36,56 L48,58 M60,46 L72,44 M60,52 L72,50 M60,58 L72,56" />
+</vector>
