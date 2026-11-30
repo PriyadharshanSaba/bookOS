@@ -177,7 +177,7 @@ install_payload() {
   local stage="$OS_DIR/payload"
   rm -rf "$stage"; mkdir -p "$stage"
   cp -R "$PROJECT_DIR/app/assets/ui" "$stage/ui"
-  cp "$PROJECT_DIR/linux/bookos.py" "$PROJECT_DIR/linux/bookos_phone.py" "$PROJECT_DIR/linux/bookos-session" \
+  cp "$PROJECT_DIR/linux/bookos.py" "$PROJECT_DIR/linux/bookos_phone.py" "$PROJECT_DIR/linux/bookos_calendar.py" "$PROJECT_DIR/linux/bookos-session" \
      "$PROJECT_DIR/linux/bookos-app" "$stage/"
   step "Installing bookOS into the image"
   tar -C "$stage" -czf - . | os_ssh 'rm -rf /tmp/bookos-payload && mkdir -p /tmp/bookos-payload && tar -xzf - -C /tmp/bookos-payload'

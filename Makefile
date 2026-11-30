@@ -4,7 +4,7 @@
 S := scripts
 SSH_CFG := cache/ssh/config
 
-.PHONY: help all setup avd up rootfs deploy provision shell ssh-up ssh status stop down clean nuke os-build os-run os-books os-update os-ssh os-down app app-books app-kiosk vm-setup vm-up vm-ssh vm-desktop vm-down phone-tools phone-pit phone-lk2nd phone-build phone-flash phone-books phone-update phone-contacts phone-ssh phone-sync phone-wifi phone-backup phone-restore check-private hooks fieldguide-data
+.PHONY: help all setup avd up rootfs deploy provision shell ssh-up ssh status stop down clean nuke os-build os-run os-books os-update os-ssh os-down app app-books app-kiosk vm-setup vm-up vm-ssh vm-desktop vm-down phone-tools phone-pit phone-lk2nd phone-build phone-flash phone-books phone-update phone-contacts phone-ssh phone-sync phone-wifi phone-backup phone-restore check-private hooks calendar-setup fieldguide-data
 
 help: ## Show this help
 	@awk 'BEGIN{FS=":.*## "} /^[a-z0-9-]+:.*## /{printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -106,6 +106,9 @@ phone-backup: ## Phone: copy the phone's user state (progress, seen marks, conta
 
 phone-restore: ## Phone: put the newest backup (or BACKUP=file) back on the phone (asks first)
 	@bash $(S)/phone.sh restore
+
+calendar-setup: ## Calendar: write userdata/google-calendar.gs (+ random key) to deploy as an Apps Script web app
+	@bash $(S)/phone.sh calendar-setup
 
 check-private: ## Fail if any value from userdata/ appears in files git tracks or stages
 	@bash $(S)/check-private.sh

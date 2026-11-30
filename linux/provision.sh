@@ -37,7 +37,9 @@ rm -rf /usr/share/bookos
 install -d /usr/share/bookos
 cp -R "$P/ui" /usr/share/bookos/ui
 install -m 755 "$P/bookos.py" /usr/share/bookos/bookos.py
-[ -f "$P/bookos_phone.py" ] && install -m 644 "$P/bookos_phone.py" /usr/share/bookos/bookos_phone.py
+for m in bookos_phone.py bookos_calendar.py; do
+  [ -f "$P/$m" ] && install -m 644 "$P/$m" "/usr/share/bookos/$m"
+done
 install -m 755 "$P/bookos-session" /usr/local/bin/bookos-session
 install -m 755 "$P/bookos-app" /usr/local/bin/bookos-app
 

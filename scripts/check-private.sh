@@ -42,6 +42,11 @@ if [ -f "$USERDATA_DIR/wifi.env" ]; then
   check "Wi-Fi password" "$psk"
 fi
 
+if [ -f "$USERDATA_DIR/calendar.env" ]; then
+  check "calendar URL" "$(sed -n 's/^CALENDAR_URL=//p' "$USERDATA_DIR/calendar.env" | head -1)"
+  check "calendar key" "$(sed -n 's/^CALENDAR_KEY=//p' "$USERDATA_DIR/calendar.env" | head -1)"
+fi
+
 if [ "$fail" = 1 ]; then
   die "personal data would go into git (fix the files above; userdata/ is the only place for it)"
 fi

@@ -181,7 +181,7 @@ apply_bookos() {
   local stage="$PHONE_DIR/payload"
   rm -rf "$stage"; mkdir -p "$stage"
   cp -R "$PROJECT_DIR/app/assets/ui" "$stage/ui"
-  cp "$PROJECT_DIR"/linux/{bookos.py,bookos_phone.py,bookos-session,bookos-app,provision.sh,phone-image.sh} "$stage/"
+  cp "$PROJECT_DIR"/linux/{bookos.py,bookos_phone.py,bookos_calendar.py,bookos-session,bookos-app,provision.sh,phone-image.sh} "$stage/"
   # install leaves its chroots mounted; release them before we loop-mount the image.
   vm_ssh "$VM_PMB shutdown" </dev/null >/dev/null 2>&1
   tar -C "$stage" -czf - . | vm_ssh "rm -rf $VM_STAGE/payload && mkdir -p $VM_STAGE/payload && tar -xzf - -C $VM_STAGE/payload"
@@ -309,12 +309,12 @@ cmd_update() {
   local stage="$PHONE_DIR/update"
   rm -rf "$stage"; mkdir -p "$stage"
   cp -R "$PROJECT_DIR/app/assets/ui" "$stage/ui"
-  cp "$PROJECT_DIR"/linux/{bookos.py,bookos_phone.py,bookos-session,bookos-app} "$stage/"
+  cp "$PROJECT_DIR"/linux/{bookos.py,bookos_phone.py,bookos_calendar.py,bookos-session,bookos-app} "$stage/"
   # shellcheck disable=SC2016  # $t expands on the phone
   COPYFILE_DISABLE=1 tar -C "$stage" -cf - . | phone_ssh 'set -e; t=$(mktemp -d); tar -xf - -C "$t"
     sudo -n rm -rf /usr/share/bookos/ui && sudo -n cp -R "$t/ui" /usr/share/bookos/ui
     sudo -n install -m 755 "$t/bookos.py" /usr/share/bookos/bookos.py
-    sudo -n install -m 644 "$t/bookos_phone.py" /usr/share/bookos/bookos_phone.py
+    sudo -n install -m 644 "$t/bookos_phone.py" "$t/bookos_calendar.py" /usr/share/bookos/
     sudo -n install -m 755 "$t/bookos-session" "$t/bookos-app" /usr/local/bin/
     rm -rf "$t"
     sudo -n pkill -f "^python3 /usr/share/bookos/bookos.py" || true'
@@ -343,7 +343,10 @@ ensure_userdata() {
 count_contacts() { grep -cE '^[^#].*\|' "$USERDATA_DIR/contacts.txt" 2>/dev/null || true; }
 count_books() { find "$BOOKS_DIR" -maxdepth 1 -iname '*.epub' 2>/dev/null | wc -l | tr -d ' '; }
 # KEY=value files are parsed, never sourced: a data file must not run as code.
-env_get() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -1 | sed -e "s/^[\"']//" -e "s/[\"']\$//"; }
+env_get() {   # file key -> value ("" if the file or key is missing; never fails)
+  [ -f "$1" ] || return 0
+  sed -n "s/^$2=//p" "$1" | head -1 | sed -e "s/^[\"']//" -e "s/[\"']\$//"
+}
 wifi_ssid() { env_get "$USERDATA_DIR/wifi.env" WIFI_SSID; }
 newest_backup() { find "$USERDATA_DIR/backups" -name 'phone-*.tar.gz' 2>/dev/null | sort | tail -1; }
 
@@ -365,11 +368,17 @@ push_wifi() {
   # Built here, streamed over SSH stdin: the password is never on a command
   # line, in a log, or in an OS image. may-fail=false: keep retrying DHCPv4
   # after a reconnect (seen with a range extender) instead of IPv6 only.
+  local conf want have
+  conf="$(printf '[connection]\nid=bookOS Wi-Fi\nuuid=%s\ntype=wifi\nautoconnect=true\n\n[wifi]\nmode=infrastructure\nssid=%s\n\n[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n\n[ipv4]\nmethod=auto\nmay-fail=false\n\n[ipv6]\nmethod=auto\n' "$uuid" "$ssid" "$psk")"
+  # Idempotent: rewriting + reloading makes NetworkManager reconnect, so only
+  # do it when the file would actually change.
+  want="$(printf '%s\n' "$conf" | shasum -a 256 | cut -d' ' -f1)"
+  have="$(phone_ssh 'sudo -n sha256sum /etc/NetworkManager/system-connections/bookos-wifi.nmconnection 2>/dev/null' | cut -d' ' -f1)" || true
+  if [ "$want" = "$have" ]; then info "Wi-Fi: '$ssid' already up to date"; return 0; fi
   # shellcheck disable=SC2016  # $f expands on the phone
-  printf '[connection]\nid=bookOS Wi-Fi\nuuid=%s\ntype=wifi\nautoconnect=true\n\n[wifi]\nmode=infrastructure\nssid=%s\n\n[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n\n[ipv4]\nmethod=auto\nmay-fail=false\n\n[ipv6]\nmethod=auto\n' \
-    "$uuid" "$ssid" "$psk" \
+  printf '%s\n' "$conf" \
     | phone_ssh 'f=/etc/NetworkManager/system-connections/bookos-wifi.nmconnection; sudo -n install -d -m 700 /etc/NetworkManager/system-connections && sudo -n tee "$f" >/dev/null && sudo -n chmod 600 "$f" && sudo -n nmcli connection reload'
-  info "Wi-Fi: '$ssid' saved"
+  info "Wi-Fi: '$ssid' saved (Wi-Fi may reconnect for a few seconds)"
 }
 
 push_books() {
@@ -385,11 +394,39 @@ cmd_sync() {
   require_phone_net
   confirm "About to copy user data to the phone: $(count_contacts) contact(s), Wi-Fi '$(wifi_ssid || true)', $(count_books) book(s)."
   step "Syncing $USERDATA_DIR -> phone"
-  push_contacts; push_wifi; push_books
+  push_contacts; push_wifi; push_calendar; push_books
 }
 cmd_books()    { ensure_userdata; require_phone_net; confirm "About to copy $(count_books) book(s) to the phone."; push_books; }
 cmd_contacts() { ensure_userdata; require_phone_net; confirm "About to copy $(count_contacts) contact(s) to the phone."; push_contacts; }
 cmd_wifi()     { ensure_userdata; require_phone_net; confirm "About to save Wi-Fi '$(wifi_ssid || true)' on the phone."; push_wifi; }
+
+# Google Calendar via an Apps Script web app (scripts/google-calendar.gs).
+# Writes YOUR copy with a random key into userdata/ (never shown, never in git).
+cmd_calendar_setup() {
+  ensure_userdata
+  local env="$USERDATA_DIR/calendar.env" gs="$USERDATA_DIR/google-calendar.gs" key
+  key="$(env_get "$env" CALENDAR_KEY)"
+  if [ -z "$key" ]; then
+    key="$(openssl rand -hex 24)"
+    printf 'CALENDAR_URL=\nCALENDAR_KEY=%s\n' "$key" > "$env"
+    chmod 600 "$env"
+  fi
+  sed "s/REPLACE-WITH-YOUR-KEY/$key/" "$PROJECT_DIR/scripts/google-calendar.gs" > "$gs"
+  chmod 600 "$gs"
+  step "Your Apps Script is ready: $gs"
+  info "1. script.google.com -> New project -> replace everything with the contents of that file"
+  info "2. Deploy -> New deployment -> Web app; Execute as: Me; Who has access: Anyone -> Deploy, authorize"
+  info "3. Put the Web app URL (ends in /exec) into $env as CALENDAR_URL=..."
+  info "4. make phone-sync"
+}
+
+push_calendar() {
+  local f="$USERDATA_DIR/calendar.env"
+  [ -n "$(env_get "$f" CALENDAR_URL)" ] || { info "calendar: not set up (make calendar-setup)"; return 0; }
+  # shellcheck disable=SC2016  # expands on the phone
+  phone_ssh 'd=/home/reader/.config/bookos; sudo -n install -d -o reader -g reader -m 700 "$d" && sudo -n tee "$d/calendar.env" >/dev/null && sudo -n chown reader:reader "$d/calendar.env" && sudo -n chmod 600 "$d/calendar.env"' < "$f"
+  info "calendar: link saved"
+}
 
 # Read-only on the phone: its user state (progress, settings, seen marks,
 # contacts) plus the list of books, into $USERDATA_DIR/backups/.
@@ -445,6 +482,7 @@ case "${1:-}" in
   contacts) cmd_contacts ;;
   wifi)     cmd_wifi ;;
   backup)   cmd_backup ;;
+  calendar-setup) cmd_calendar_setup ;;
   restore)  cmd_restore ;;
   *) die "usage: $0 tools|pit|lk2nd|build|flash|update|ssh | sync|books|contacts|wifi|backup|restore" ;;
 esac

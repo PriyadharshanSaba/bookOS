@@ -12,6 +12,8 @@ same web UI (app/assets/ui) runs unchanged:
   /api/phone/...       calls (optional module bookos_phone.py): GET status,
                        contacts, messages; POST dial {number}, answer/hangup
                        {path}, delete-sms {path}
+  /api/calendar        Google Calendar events (optional module bookos_calendar.py);
+                       POST /api/calendar/refresh fetches now
   /api/diag            plain-text device diagnostics (Linux only; the UI shows
                        it on a long-press of the status bar)
 
@@ -33,6 +35,10 @@ try:                         # optional feature module (needs ModemManager + a m
     import bookos_phone as PHONE
 except ImportError:
     PHONE = None
+try:                         # optional feature module (Google Calendar via Apps Script)
+    import bookos_calendar as CALENDAR
+except ImportError:
+    CALENDAR = None
 
 import gi
 
@@ -141,6 +147,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, json.dumps(PHONE.messages() if PHONE else {"max": 0, "messages": []}).encode(), "application/json")
             if path == "/api/phone/contacts":
                 return self.send(200, json.dumps(PHONE.contacts() if PHONE else []).encode(), "application/json")
+            if path == "/api/calendar":
+                st = CALENDAR.status() if CALENDAR else {"configured": False, "events": []}
+                return self.send(200, json.dumps(st).encode(), "application/json")
             if path == "/api/battery":
                 b = battery()
                 if b is None:
@@ -249,6 +258,8 @@ def _do_post(self):
         body = json.loads(self.rfile.read(n) or b"{}")
     except (ValueError, OSError):
         return self.send(400, b"bad request")
+    if path == "/api/calendar/refresh" and CALENDAR:
+        return self.send(200, json.dumps(CALENDAR.refresh()).encode(), "application/json")
     if not PHONE or not path.startswith("/api/phone/"):
         return self.send(404, b"not found")
     action = path[len("/api/phone/"):]
@@ -287,6 +298,8 @@ def main():
     start_server()
     if PHONE:
         PHONE.start()            # watches for calls (no-op without mmcli)
+    if CALENDAR:
+        CALENDAR.start()         # fetches the calendar every 10 min (no-op until set up)
 
     data = os.path.join(GLib.get_user_data_dir(), "bookos")
     cache = os.path.join(GLib.get_user_cache_dir(), "bookos")

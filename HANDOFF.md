@@ -275,6 +275,31 @@ make phone-lk2nd   # heimdall flash --BOOT lk2nd-a500g.img (asks; RESUME=1 after
       subpackage: `apk add '!gnome-keyring-pam'` removes it and pins it out (it's an
       install_if package); the "-" lines are skipped when the module is missing. Verified:
       new SSH login + 2 sudo -> 0 daemons. Also in provision.sh.
+  38. **Commitment tile + Google Calendar:** `commitment.{js,css}` (tile in the new
+      `#home-top` slot, same size as the rows): your own commitment ("NOW · Deep work ·
+      since 4:12") wins, else the calendar's current event ("→ 5:30 PM"), else the next
+      one ("NEXT · Gym · 7:00 PM"), else "Free". Selecting it opens an agenda: Set
+      commitment / Done, then today + the next 3 days, one row per event (Volume
+      scrolls). Custom text via the new reusable `keyboard.{js,css}` component
+      (`bookosKeyboard({title, maxWords, maxLength, onDone, onCancel})`, QWERTY +
+      space + backspace + Done; loaded last so its Back hook runs first). Calendar:
+      an Apps Script web app (`scripts/google-calendar.gs`; Google expands repeating
+      events) guarded by a random key; `make calendar-setup` writes your copy +
+      `userdata/calendar.env` (never shown, never in git; check-private guards URL +
+      key); `phone-sync` puts it at `~reader/.config/bookos/calendar.env` (600).
+      `linux/bookos_calendar.py` fetches every 10 min + on opening the agenda, caches
+      to `~reader/.cache/bookos/calendar.json` (600, atomic), keeps the cache on errors.
+      Fix found on the way: `env_get` died (pipefail) when the env file didn't exist.
+      **Live on the phone (2026-11-30):** 5 events fetched, cache 600. Lessons: (1) a
+      test script printed the key in a Python traceback when the URL was empty; the
+      key was rotated (`calendar-setup` after deleting CALENDAR_KEY) and tests now
+      refuse to send without a valid URL and print only error types. (2) "forbidden"
+      with the right key = the URL points at an older deployment or the new code
+      wasn't published as a New version (Manage deployments). Archive old deployments.
+      (3) The URL is saved from the clipboard (`pbpaste` one-liner), never via chat.
+      (4) `phone-sync` rewrote the Wi-Fi file every time, making NetworkManager
+      reconnect (a calendar fetch then failed with DNS EAI_AGAIN); Wi-Fi sync is now
+      idempotent (sha256 compare, write only on change).
   21. `pkill -f /usr/share/bookos/bookos.py` over SSH also matched the remote shell's
       own command line and killed the session (exit 255): anchor it, `"^python3 ..."`.
   20. `make phone-update`: push UI + bookos.py + session scripts over SSH and restart
