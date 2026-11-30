@@ -1,0 +1,22 @@
+diff --git a/lk2nd/device/dts/msm8916/msm8916-samsung.dts b/lk2nd/device/dts/msm8916/msm8916-samsung.dts
+index d4ad12b..eca7253 100644
+--- a/lk2nd/device/dts/msm8916/msm8916-samsung.dts
++++ b/lk2nd/device/dts/msm8916/msm8916-samsung.dts
+@@ -992,6 +992,17 @@
+ 		qcom,board-id = <0xCE08FF01 8>;
+ 	};
+ 
++	a5ltezh {
++		model = "Samsung Galaxy A5 (SM-A500G)";
++		compatible = "samsung,a5ltezh", "samsung,a5lte", "samsung,a5u-eur", "samsung,a5";
++		lk2nd,match-bootloader = "A500G*";
++
++		lk2nd,dtb-files = "msm8916-samsung-a5u-eur";
++
++		qcom,msm-id = <QCOM_ID_MSM8916 0>;
++		qcom,board-id = <0xCE08FF01 8>;
++	};
++
+ 	/*
+ 	 * To build for g5108q, add LK2ND_QCDTBS="msm8916-samsung.dtb"
+ 	 * to your make cmdline.

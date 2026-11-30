@@ -4,10 +4,10 @@
 S := scripts
 SSH_CFG := cache/ssh/config
 
-.PHONY: help all setup avd up rootfs deploy provision shell ssh-up ssh status stop down clean nuke os-build os-run os-books os-update os-ssh os-down app app-books app-kiosk vm-setup vm-up vm-ssh vm-desktop vm-down
+.PHONY: help all setup avd up rootfs deploy provision shell ssh-up ssh status stop down clean nuke os-build os-run os-books os-update os-ssh os-down app app-books app-kiosk vm-setup vm-up vm-ssh vm-desktop vm-down phone-tools phone-pit phone-lk2nd phone-build phone-flash phone-books phone-update phone-ssh fieldguide-data
 
 help: ## Show this help
-	@awk 'BEGIN{FS=":.*## "} /^[a-z-]+:.*## /{printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN{FS=":.*## "} /^[a-z0-9-]+:.*## /{printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 all: setup avd up rootfs deploy provision ## Everything, end to end
 	@echo; echo "Done. Try: make shell"
@@ -68,6 +68,35 @@ os-ssh: ## OS: developer shell inside bookOS
 
 os-down: ## OS: power bookOS off
 	@bash $(S)/os.sh down
+
+# --- bookOS on a real phone: Galaxy A5 SM-A500G (see PHONE.md) ---
+phone-tools: ## Phone: build Heimdall (open Odin) into cache/phone
+	@bash $(S)/phone.sh tools
+
+phone-pit: ## Phone: save the partition table (download mode, read-only)
+	@bash $(S)/phone.sh pit
+
+phone-lk2nd: ## Phone: flash lk2nd to BOOT (download mode; asks first; RESUME=1)
+	@bash $(S)/phone.sh lk2nd
+
+phone-build: ## Phone: build postmarketOS + bookOS in the Alpine VM (FORCE=1 rebuilds)
+	@bash $(S)/phone.sh build
+
+phone-flash: ## Phone: flash the image from lk2nd fastboot (asks first)
+	@bash $(S)/phone.sh flash
+
+phone-books: ## Phone: copy books/*.epub over USB networking
+	@bash $(S)/phone.sh books
+
+phone-update: ## Phone: push the bookOS app to the running phone (asks first; no reflash)
+	@bash $(S)/phone.sh update
+
+phone-ssh: ## Phone: developer shell (ssh user@172.16.42.1)
+	@bash $(S)/phone.sh ssh
+
+# --- bookOS feature modules (app/assets/ui) ---
+fieldguide-data: ## Field guide: rebuild animals.json from Wikipedia/Wikidata (Mac, network)
+	@python3 $(S)/fieldguide-data.py
 
 # --- bookOS: ebook reader app for any Android phone/emulator ---
 app: ## App: build + install + launch the bookOS ebook reader

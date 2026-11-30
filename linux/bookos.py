@@ -8,6 +8,9 @@ same web UI (app/assets/ui) runs unchanged:
   /api/books           JSON list of .epub files in ~/Books
   /api/entries/{id}    JSON list of {name,size} inside one EPUB (for % read)
   /book/{id}/{path}    one file from inside the EPUB zip (no unpacking)
+  /api/battery         {"pct", "charging", "status", "mv"} from the fuel gauge (Linux only)
+  /api/diag            plain-text device diagnostics (Linux only; the UI shows
+                       it on a long-press of the status bar)
 
 Android serves these in-process (shouldInterceptRequest); here a tiny HTTP
 server on 127.0.0.1 does it, and WebKitGTK shows the page. Runs under the
@@ -70,7 +73,9 @@ class Library:
     def list(self):
         os.makedirs(BOOKS, exist_ok=True)
         out = []
-        names = sorted((n for n in os.listdir(BOOKS) if n.lower().endswith(".epub")), key=str.lower)
+        # Skip dotfiles: macOS tar adds "._name" AppleDouble sidecars (not books).
+        names = sorted((n for n in os.listdir(BOOKS)
+                        if n.lower().endswith(".epub") and not n.startswith(".")), key=str.lower)
         with self.lock:
             for n in names:
                 p = os.path.join(BOOKS, n)
@@ -121,6 +126,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, fh.read(), mime_of(f))
             if path == "/api/books":
                 return self.send(200, json.dumps(LIB.list()).encode(), "application/json")
+            if path == "/api/battery":
+                b = battery()
+                if b is None:
+                    return self.send(404, b"no battery")
+                return self.send(200, json.dumps(b).encode(), "application/json")
+            if path == "/api/diag":
+                return self.send(200, diagnostics().encode())
             if path.startswith("/api/entries/"):
                 z = LIB.zip(path[len("/api/entries/"):])
                 if z is None:
@@ -140,6 +152,79 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(404, b"not found")
         except Exception as e:  # keep serving
             return self.send(500, str(e).encode())
+
+
+def _read(path):
+    try:
+        with open(path, errors="replace") as fh:
+            return fh.read().strip()
+    except OSError as e:
+        return "(%s)" % e.strerror
+
+
+def _run(*cmd):
+    import subprocess
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+        return (r.stdout + r.stderr).strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        return "(%s)" % e
+
+
+def battery():
+    """The fuel gauge's own estimate (on the A5: Richtek RT5033, voltage-based,
+    load-compensated). No current/charge counters exist on this device, so the
+    % comes from the chip, not from software coulomb counting."""
+    import glob
+    for d in sorted(glob.glob("/sys/class/power_supply/*")):
+        if _read(d + "/type") != "Battery":
+            continue
+        try:
+            pct = int(_read(d + "/capacity"))
+        except ValueError:
+            continue
+        status = _read(d + "/status")
+        try:
+            mv = int(_read(d + "/voltage_now")) // 1000
+        except ValueError:
+            mv = None
+        return {"pct": pct, "charging": status == "Charging", "status": status, "mv": mv}
+    return None
+
+
+def diagnostics():
+    """What decides whether the USB network / Wi-Fi works. Readable as an
+    unprivileged user: sysfs, nmcli (read-only), and the boot log that the
+    root-run /etc/local.d/bookos-usbnet.start writes."""
+    import glob
+    import time
+    out = ["bookOS diagnostics  %s  (uptime %s s)" % (
+        time.strftime("%Y-%m-%d %H:%M:%S"), _read("/proc/uptime").split()[0])]
+
+    out.append("\n== USB device controller (state: not attached / configured ...)")
+    for d in sorted(glob.glob("/sys/class/udc/*")):
+        out.append("%s: state=%s speed=%s" % (os.path.basename(d),
+                   _read(d + "/state"), _read(d + "/current_speed")))
+    out.append("\n== cable detection (extcon / MUIC)")
+    for d in sorted(glob.glob("/sys/class/extcon/*")):
+        out.append("%s (%s): %s" % (os.path.basename(d), _read(d + "/name"),
+                   _read(d + "/state").replace("\n", " ")))
+    out.append("\n== power supplies")
+    for d in sorted(glob.glob("/sys/class/power_supply/*")):
+        vals = []
+        for k in ("type", "online", "usb_type", "status", "capacity"):
+            if os.path.exists(d + "/" + k):
+                vals.append("%s=%s" % (k, _read(d + "/" + k)))
+        out.append("%s: %s" % (os.path.basename(d), " ".join(vals)))
+
+    out.append("\n== addresses")
+    out.append(_run("ip", "-o", "-f", "inet", "addr"))  # busybox ip: no -brief
+    out.append("\n== NetworkManager")
+    out.append(_run("nmcli", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"))
+    out.append(_run("nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL", "device", "wifi"))
+    out.append("\n== /var/log/bookos-boot.txt")
+    out.append(_read("/var/log/bookos-boot.txt"))
+    return "\n".join(out) + "\n"
 
 
 def start_server():
@@ -193,6 +278,44 @@ def main():
     win = Gtk.Window(title="bookOS")
     win.set_decorated(False)   # cage draws no decorations; don't let GTK draw its own
     win.connect("destroy", Gtk.main_quit)
+
+    # Phone keys, caught before the WebView sees them (it might treat Back as
+    # history navigation): kernel KEY_BACK (capacitive, right of Home) ->
+    # keysym XF86Back, KEY_HOMEPAGE (Home button) -> XF86HomePage, KEY_MENU
+    # (capacitive, left) -> XF86MenuKB. They call the same hooks as Android.
+    # Volume keys (pm8941_resin = KEY_VOLUMEDOWN, GPIO Buttons = KEY_VOLUMEUP)
+    # move the highlight / turn pages; Power (pm8941_pwrkey) reports press and
+    # release, and nav.js decides short (select) vs long (lock).
+    keymap = {Gdk.KEY_Back: "bookosBack()", Gdk.KEY_HomePage: "bookosHome()",
+              Gdk.KEY_MenuKB: "bookosMenu()", Gdk.KEY_Menu: "bookosMenu()",
+              Gdk.KEY_AudioLowerVolume: "bookosKey('down')",
+              Gdk.KEY_AudioRaiseVolume: "bookosKey('up')",
+              Gdk.KEY_PowerOff: "bookosPowerDown()"}
+    release_map = {Gdk.KEY_PowerOff: "bookosPowerUp()"}
+
+    def run_js(js):
+        script = "window.%s && %s" % (js.split("(")[0], js)
+        if hasattr(view, "evaluate_javascript"):
+            view.evaluate_javascript(script, -1, None, None, None, None, None)
+        else:
+            view.run_javascript(script, None, None, None)
+
+    def on_key(_win, event):
+        js = keymap.get(event.keyval)
+        if js is None:
+            return False
+        run_js(js)          # held keys auto-repeat: Volume scrolls on; nav.js ignores Power repeats
+        return True
+
+    def on_key_release(_win, event):
+        js = release_map.get(event.keyval)
+        if js is None:
+            return event.keyval in keymap
+        run_js(js)
+        return True
+
+    win.connect("key-press-event", on_key)
+    win.connect("key-release-event", on_key_release)
     win.add(view)
 
     disp = Gdk.Display.get_default()

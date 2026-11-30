@@ -3,14 +3,16 @@
 # the reader running (an appliance restarts its one app if it ever exits).
 #
 # The size and UI scale come from QEMU (-fw_cfg opt/bookos/screen, .../zoom),
-# copied to /run/bookos/ at boot by /etc/local.d/bookos.start.
-MODE="$(cat /run/bookos/screen 2>/dev/null)"
+# copied to /run/bookos/ at boot by /etc/local.d/bookos.start. A real device
+# has fixed values in /etc/bookos/ instead (no screen file: native panel mode).
+setting() { cat "/run/bookos/$1" 2>/dev/null || cat "/etc/bookos/$1" 2>/dev/null; }
+MODE="$(setting screen)"
 if [ -n "$MODE" ]; then
   OUT="$(wlr-randr | awk 'NR==1 {print $1}')"
   [ -n "$OUT" ] && wlr-randr --output "$OUT" --custom-mode "$MODE" || true
 fi
 # UI scale: 160 CSS px per physical inch (like Android dp), computed by the host.
-ZOOM="$(cat /run/bookos/zoom 2>/dev/null)"
+ZOOM="$(setting zoom)"
 [ -n "$ZOOM" ] && export BOOKOS_SCALE="$ZOOM"
 while true; do
   python3 /usr/share/bookos/bookos.py

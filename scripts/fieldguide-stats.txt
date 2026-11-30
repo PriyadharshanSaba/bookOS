@@ -1,0 +1,144 @@
+# bookOS field guide: quick stats per animal (approximate; wild adults).
+# name (as in fieldguide-animals.txt) | weight | habitat (one word) | lifespan
+# Hand-compiled, typical values. "—" = not known well enough to state.
+# Wikidata covers only ~20% of these (checked 2026-11-30), so they live here.
+
+Bengal tiger | 140–260 kg | Forest | 15 yrs
+Asiatic lion | 110–190 kg | Forest | 16 yrs
+Indian leopard | 30–70 kg | Forest | 15 yrs
+Snow leopard | 25–55 kg | Mountains | 15 yrs
+Clouded leopard | 11–23 kg | Rainforest | 12 yrs
+Fishing cat | 5–16 kg | Wetland | 12 yrs
+Jungle cat | 5–9 kg | Grassland | 12 yrs
+Rusty-spotted cat | 1–1.6 kg | Forest | 12 yrs
+Caracal | 8–19 kg | Scrub | 12 yrs
+Indian elephant | 2–5 t | Forest | 60 yrs
+Indian rhinoceros | 1.8–2.7 t | Grassland | 40 yrs
+Gaur | 650–1,000 kg | Forest | 25 yrs
+Wild water buffalo | 600–1,200 kg | Wetland | 25 yrs
+Nilgai | 100–290 kg | Grassland | 15 yrs
+Blackbuck | 20–57 kg | Grassland | 12 yrs
+Chital | 30–75 kg | Forest | 12 yrs
+Sambar deer | 100–350 kg | Forest | 20 yrs
+Barasingha | 170–280 kg | Wetland | 20 yrs
+Indian muntjac | 20–28 kg | Forest | 15 yrs
+Kashmir stag | 150–200 kg | Forest | 15 yrs
+Chinkara | 20–25 kg | Desert | 12 yrs
+Four-horned antelope | 17–22 kg | Forest | 10 yrs
+Nilgiri tahr | 50–100 kg | Mountains | 9 yrs
+Himalayan tahr | 36–90 kg | Mountains | 15 yrs
+Indian wild ass | 200–260 kg | Desert | 20 yrs
+Sloth bear | 55–145 kg | Forest | 20 yrs
+Asian black bear | 60–200 kg | Forest | 25 yrs
+Red panda | 3–6 kg | Forest | 9 yrs
+Dhole | 10–20 kg | Forest | 10 yrs
+Indian wolf | 18–27 kg | Grassland | 8 yrs
+Golden jackal | 6–14 kg | Scrub | 8 yrs
+Bengal fox | 2–4 kg | Grassland | 7 yrs
+Striped hyena | 25–45 kg | Scrub | 12 yrs
+Indian grey mongoose | 0.9–1.7 kg | Scrub | 8 yrs
+Asian palm civet | 2–5 kg | Forest | 15 yrs
+Honey badger | 6–16 kg | Scrub | 8 yrs
+Smooth-coated otter | 7–11 kg | Rivers | 10 yrs
+Indian pangolin | 10–16 kg | Forest | 13 yrs
+Indian crested porcupine | 11–18 kg | Scrub | 15 yrs
+Indian flying fox | 0.6–1.6 kg | Forest | 15 yrs
+Rhesus macaque | 5–12 kg | Forest | 15 yrs
+Bonnet macaque | 4–9 kg | Forest | 20 yrs
+Lion-tailed macaque | 3–10 kg | Rainforest | 20 yrs
+Gray langur | 10–20 kg | Forest | 20 yrs
+Nilgiri langur | 9–15 kg | Forest | —
+Western hoolock gibbon | 6–9 kg | Rainforest | 25 yrs
+Indian giant squirrel | 1.5–2 kg | Forest | —
+Indian palm squirrel | ~100 g | Towns | 5 yrs
+Ganges river dolphin | 70–90 kg | Rivers | 28 yrs
+Dugong | 230–400 kg | Coast | 70 yrs
+Wild boar | 50–150 kg | Forest | 10 yrs
+Indian hare | 1.8–3.6 kg | Grassland | 5 yrs
+Indian peafowl | 2.7–6 kg | Forest | 20 yrs
+Great Indian bustard | 8–18 kg | Grassland | 15 yrs
+Sarus crane | 6–12 kg | Wetland | 25 yrs
+Black-necked crane | 5–7 kg | Wetland | 25 yrs
+Indian vulture | 5.5–6.3 kg | Cliffs | 25 yrs
+Bar-headed goose | 2–3 kg | Wetland | 20 yrs
+Greater flamingo | 2–4 kg | Wetland | 40 yrs
+Painted stork | 2–3.5 kg | Wetland | —
+Asian openbill | ~1 kg | Wetland | —
+Spot-billed pelican | 4.5–6 kg | Wetland | —
+Oriental darter | 1–1.8 kg | Wetland | —
+Great hornbill | 2–4 kg | Rainforest | 35 yrs
+Malabar grey hornbill | ~300 g | Rainforest | —
+Indian grey hornbill | ~375 g | Forest | —
+Rose-ringed parakeet | 100–140 g | Towns | 20 yrs
+Alexandrine parakeet | 200–300 g | Forest | 25 yrs
+Common kingfisher | ~40 g | Rivers | 2 yrs
+White-throated kingfisher | 70–90 g | Farmland | —
+Indian roller | ~160 g | Farmland | —
+Asian koel | 190–330 g | Forest | —
+Common myna | ~110 g | Towns | 4 yrs
+House crow | 250–350 g | Towns | —
+Red-vented bulbul | 26–45 g | Towns | —
+Oriental magpie-robin | 31–40 g | Towns | —
+Indian paradise flycatcher | 18–23 g | Forest | —
+Indian pitta | 45–65 g | Forest | —
+Baya weaver | 20–28 g | Farmland | —
+Purple sunbird | 8–10 g | Towns | —
+Coppersmith barbet | ~40 g | Towns | —
+Greater coucal | ~250 g | Scrub | —
+Black drongo | 40–65 g | Farmland | —
+Spotted owlet | ~110 g | Towns | —
+Indian eagle-owl | ~1 kg | Scrub | —
+Barn owl | 300–600 g | Farmland | 4 yrs
+Shikra | 100–220 g | Forest | —
+Crested serpent eagle | 0.7–1.8 kg | Forest | —
+Black kite | 0.6–1.1 kg | Towns | —
+Brahminy kite | 400–650 g | Coast | —
+Osprey | 1.2–2 kg | Wetland | 8 yrs
+Peregrine falcon | 0.5–1.5 kg | Cliffs | 15 yrs
+Red junglefowl | 0.5–1.5 kg | Forest | —
+Grey junglefowl | 0.7–1.1 kg | Forest | —
+Himalayan monal | 1.8–2.4 kg | Mountains | —
+Indian pond heron | ~250 g | Wetland | —
+Cattle egret | 270–510 g | Farmland | —
+Little grebe | 100–250 g | Wetland | —
+Rock dove | 240–380 g | Towns | —
+Lesser florican | 0.5–0.7 kg | Grassland | —
+Jerdon's courser | — | Scrub | —
+King cobra | 6–12 kg | Rainforest | 20 yrs
+Indian cobra | 1–3 kg | Farmland | —
+Common krait | — | Farmland | —
+Russell's viper | 1–3 kg | Grassland | —
+Saw-scaled viper | — | Scrub | —
+Indian rock python | 20–50 kg | Forest | 20 yrs
+Green vine snake | — | Forest | —
+Mugger crocodile | 40–200 kg | Wetland | 40 yrs
+Saltwater crocodile | 400–1,000 kg | Mangroves | 70 yrs
+Gharial | 150–250 kg | Rivers | 50 yrs
+Indian star tortoise | 1–2 kg | Scrub | 50 yrs
+Olive ridley sea turtle | 35–45 kg | Ocean | 50 yrs
+Leatherback sea turtle | 250–700 kg | Ocean | 40 yrs
+Bengal monitor | 1–7 kg | Forest | —
+Indian chameleon | — | Scrub | —
+Oriental garden lizard | — | Towns | —
+Indian flying lizard | — | Forest | —
+Indian bullfrog | — | Wetland | —
+Purple frog | — | Underground | —
+Malabar gliding frog | — | Rainforest | —
+Asian common toad | 30–80 g | Towns | —
+Himalayan newt | — | Wetland | —
+Golden mahseer | — | Rivers | —
+Hilsa | ~1 kg | Rivers | —
+Rohu | — | Rivers | —
+Catla | — | Rivers | —
+Whale shark | 15–20 t | Ocean | 80 yrs
+Ganges shark | — | Rivers | —
+Giant honey bee | — | Forest | 6 wks
+Asian honey bee | — | Farmland | 6 wks
+Common Mormon | — | Towns | 3 wks
+Blue Mormon | — | Forest | —
+Southern birdwing | — | Forest | —
+Atlas moth | — | Rainforest | 2 wks
+Kaiser-i-Hind | — | Mountains | —
+Indian red scorpion | — | Scrub | —
+Peacock tarantula | — | Forest | 12 yrs
+Coconut crab | ≤ 4 kg | Coast | 60 yrs

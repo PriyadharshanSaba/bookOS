@@ -5,50 +5,41 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>bookOS</title>
 <link rel="stylesheet" href="bookos.css">
+<link rel="stylesheet" href="fieldguide.css">  <!-- optional feature module: field guide -->
 </head>
 <body>
 
 <!-- ============ HOME ============ -->
-<section id="home" class="view" hidden>
-  <header class="status">
-    <span class="brand">bookOS</span>
-    <span class="clock" data-clock></span>
-    <span class="battery" data-battery></span>
-  </header>
+<section id="home" class="view" data-layer hidden>
 
   <main class="home-main">
     <div class="greeting">
-      <p class="greeting-day" id="greeting-day"></p>
+      <p class="greeting-day"><span id="greeting-day"></span><span class="greeting-dot"> · </span><span class="greeting-time" data-clock></span><span class="greeting-batt" data-battery></span></p>
       <h1 class="greeting-title" id="greeting-title">Good day</h1>
     </div>
 
-    <button class="ebooks-btn" id="open-library" type="button">
-      <svg class="ebooks-icon" viewBox="0 0 48 48" aria-hidden="true">
-        <path d="M24 12c-4.5-3.2-10-4-16-3.4v27c6-.6 11.5.2 16 3.4 4.5-3.2 10-4 16-3.4v-27c-6-.6-11.5.2-16 3.4z"
-              fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/>
-        <path d="M24 12v27" stroke="currentColor" stroke-width="2.6"/>
-      </svg>
-      <span class="ebooks-label">Ebooks</span>
-      <span class="ebooks-count" id="book-count"></span>
-      <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    </button>
-
-    <section class="continue" id="continue" hidden>
-      <h2 class="section-label">Continue reading</h2>
-      <button class="continue-card" id="continue-card" type="button">
-        <span class="cover cover-sm" id="continue-cover"></span>
-        <span class="continue-text">
-          <span class="book-title" id="continue-title"></span>
-          <span class="book-author" id="continue-author"></span>
-          <span class="progress"><span class="progress-bar"><span id="continue-bar"></span></span><span class="progress-pct" id="continue-pct"></span></span>
-        </span>
+    <!-- One list of same-size rows. Volume keys move the highlight, Power selects (nav.js). -->
+    <nav class="rows" id="home-rows">
+      <button class="row" id="continue-card" type="button" data-nav hidden>
+        <span class="row-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16l-5-4-5 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span>
+        <span class="row-label">Continue</span>
+        <span class="row-meta" id="continue-title"></span>
+        <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
-    </section>
+      <button class="row" id="open-library" type="button" data-nav>
+        <span class="row-icon"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 12c-4.5-3.2-10-4-16-3.4v27c6-.6 11.5.2 16 3.4 4.5-3.2 10-4 16-3.4v-27c-6-.6-11.5.2-16 3.4z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><path d="M24 12v27" stroke="currentColor" stroke-width="3"/></svg></span>
+        <span class="row-label">Ebooks</span>
+        <span class="row-meta" id="book-count"></span>
+        <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <!-- slot: feature modules add their home rows here (e.g. fieldguide.js) -->
+      <div class="home-extras" id="home-extras"></div>
+    </nav>
   </main>
 </section>
 
 <!-- ============ LIBRARY ============ -->
-<section id="library" class="view" hidden>
+<section id="library" class="view" data-layer hidden>
   <header class="topbar">
     <button class="icon-btn back" data-go="home" type="button" aria-label="Home">
       <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -58,7 +49,7 @@
     <span class="topbar-meta" id="library-count"></span>
   </header>
   <main class="library-main">
-    <div class="grid" id="grid"></div>
+    <div class="rows" id="grid"></div>
     <div class="empty" id="empty" hidden>
       <p class="empty-title">Your library is empty</p>
       <p class="empty-body">Add .epub files with <code>make app-books</code>.</p>
@@ -67,7 +58,7 @@
 </section>
 
 <!-- ============ READER ============ -->
-<section id="reader" class="view" hidden>
+<section id="reader" class="view" data-layer="reader" hidden>
   <header class="reader-head"><span id="reader-title"></span></header>
   <div class="page" id="page">
     <iframe id="frame" sandbox="allow-same-origin" title="Book page" tabindex="-1"></iframe>
@@ -75,11 +66,12 @@
   </div>
   <footer class="reader-foot">
     <span id="foot-left"></span>
+    <span class="foot-batt" data-battery></span>
     <span id="foot-right"></span>
   </footer>
 
   <!-- toolbar (tap the top of the page) -->
-  <div class="toolbar" id="toolbar" hidden>
+  <div class="toolbar" id="toolbar" data-layer hidden>
     <div class="toolbar-top">
       <button class="icon-btn back" id="tb-library" type="button">
         <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -99,7 +91,7 @@
   </div>
 
   <!-- Aa sheet -->
-  <div class="sheet" id="sheet-aa" hidden>
+  <div class="sheet" id="sheet-aa" data-layer hidden>
     <div class="sheet-grip"></div>
     <div class="sheet-row">
       <span class="sheet-label">Size</span>
@@ -135,7 +127,7 @@
   </div>
 
   <!-- contents sheet -->
-  <div class="sheet sheet-tall" id="sheet-toc" hidden>
+  <div class="sheet sheet-tall" id="sheet-toc" data-layer hidden>
     <div class="sheet-grip"></div>
     <h2 class="sheet-title">Contents</h2>
     <ol class="toc" id="toc"></ol>
@@ -145,6 +137,9 @@
 <div class="toast" id="toast" hidden></div>
 <div class="loading" id="loading" hidden><span></span></div>
 
+<script src="greeting.js"></script>  <!-- optional feature module: season greeting -->
 <script src="bookos.js"></script>
+<script src="nav.js"></script>  <!-- button navigation: Volume = move, Power = select / hold to lock -->
+<script src="fieldguide.js"></script>  <!-- optional feature module: field guide (after bookos.js: uses its hooks) -->
 </body>
 </html>

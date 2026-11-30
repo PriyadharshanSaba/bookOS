@@ -194,7 +194,7 @@ push_books() {
   n="$(find "$PROJECT_DIR/books" -maxdepth 1 -iname '*.epub' 2>/dev/null | wc -l | tr -d ' ')"
   if [ "$n" = "0" ]; then warn "No .epub files in books/ (add some, then: make os-books)"; return 0; fi
   step "Copying $n book(s) into /home/reader/Books"
-  (cd "$PROJECT_DIR/books" && find . -maxdepth 1 -iname '*.epub' -print0 | xargs -0 tar -cf -) \
+  (cd "$PROJECT_DIR/books" && find . -maxdepth 1 -iname '*.epub' -print0 | COPYFILE_DISABLE=1 xargs -0 tar -cf -) \
     | os_ssh 'doas tar -xf - -C /home/reader/Books && doas chown -R reader:reader /home/reader/Books'
 }
 

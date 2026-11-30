@@ -1,0 +1,353 @@
+#!/usr/bin/env bash
+# bookOS on a real phone: Samsung Galaxy A5 (2015) SM-A500G, Snapdragon 410.
+# See PHONE.md for the why; this script is the how.
+#
+#   scripts/phone.sh tools    build Heimdall (Grimler's fork) into cache/phone/
+#   scripts/phone.sh pit      read + save the partition table (download mode, read-only)
+#   scripts/phone.sh lk2nd    flash lk2nd-a500g.img to BOOT (download mode)   WRITES
+#   scripts/phone.sh build    postmarketOS + bookOS image, built in the Alpine VM (FORCE=1 rebuilds)
+#   scripts/phone.sh flash    flash the image from lk2nd fastboot               WRITES
+#   scripts/phone.sh books    copy books/*.epub to the phone (USB networking, else Wi-Fi)
+#   scripts/phone.sh update   push the bookOS app to the running phone (no reflash)  WRITES
+#   scripts/phone.sh ssh      developer shell on the phone
+#
+# Every command that writes to the phone asks first (type "yes", or YES=1).
+# RESUME=1: the previous Heimdall session ended with --no-reboot, so skip the
+# handshake (the bootloader is still mid-protocol and won't answer it twice).
+# shellcheck source=lib.sh
+source "$(dirname "$0")/lib.sh"
+
+PHONE_DIR="$CACHE_DIR/phone"
+HEIMDALL_SRC="$PHONE_DIR/Heimdall"
+HEIMDALL="$HEIMDALL_SRC/build/bin/heimdall"
+HEIMDALL_REPO="https://git.sr.ht/~grimler/Heimdall"
+LK2ND_IMG="$PROJECT_DIR/lk2nd-a500g.img"
+LK2ND_SHA256="7eb85d80fae91819c87ba00edefd96d03615a11efc5ccc0c4d3b8795151f861a"
+PIT_TXT="$PHONE_DIR/a500g-pit.txt"
+PIT_BIN="$PHONE_DIR/a500g.pit"
+OUT_DIR="$PHONE_DIR/out"
+PHONE_SSH_CFG="$PHONE_DIR/ssh_config"
+PMB_REPO="https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git"
+PMAPORTS_REPO="https://gitlab.postmarketos.org/postmarketOS/pmaports.git"
+# Paths inside the build VM ($HOME = /home/alpine there): they expand in the
+# VM's shell, so they stay single-quoted here.
+# shellcheck disable=SC2016
+{
+  VM_WORK='$HOME/.local/var/pmbootstrap'
+  VM_PMB='$HOME/.local/bin/pmbootstrap'
+  VM_STAGE='$HOME/bookos-phone'
+}
+FASTBOOT="$(find_tool fastboot "$ANDROID_HOME/platform-tools/fastboot" || true)"
+mkdir -p "$PHONE_DIR"
+
+confirm() {  # $1 = what is about to happen
+  warn "$1"
+  [ "${YES:-}" = 1 ] && { info "YES=1: going ahead"; return 0; }
+  [ -t 0 ] || die "needs confirmation: re-run in a terminal, or with YES=1"
+  local a; printf '    Type "yes" to continue: '; read -r a || true
+  [ "$a" = yes ] || die "cancelled, nothing was written"
+}
+
+R=""; [ "${RESUME:-}" = 1 ] && R=--resume
+
+# Samsung download mode enumerates as 04e8:685d ("MSM8960" from "Sasmsung").
+in_download_mode() { ioreg -p IOUSB -l -w0 | grep -q '"idProduct" = 26717'; }
+require_download_mode() {
+  in_download_mode && return 0
+  die "phone not in download mode. Power off, then hold Vol Down + Home + Power, then Vol Up to confirm."
+}
+
+cmd_tools() {
+  step "Heimdall (open-source Odin) from $HEIMDALL_REPO"
+  if [ -x "$HEIMDALL" ] && [ "${FORCE:-}" != 1 ]; then
+    info "already built: $("$HEIMDALL" version)"; return 0
+  fi
+  command -v brew >/dev/null || die "Homebrew is needed (https://brew.sh)"
+  local f
+  for f in cmake pkgconf libusb; do
+    brew list --formula "$f" >/dev/null 2>&1 || brew install "$f"
+  done
+  [ -d "$HEIMDALL_SRC/.git" ] || git clone --depth 1 "$HEIMDALL_REPO" "$HEIMDALL_SRC"
+  # CLI only: the Qt frontend is optional and would pull in all of Qt.
+  cmake -S "$HEIMDALL_SRC" -B "$HEIMDALL_SRC/build" -DCMAKE_BUILD_TYPE=Release -DDISABLE_FRONTEND=ON >/dev/null
+  cmake --build "$HEIMDALL_SRC/build" -j"$(sysctl -n hw.ncpu)" >/dev/null
+  info "built: $("$HEIMDALL" version)"
+}
+
+cmd_pit() {
+  [ -x "$HEIMDALL" ] || cmd_tools
+  require_download_mode
+  step "Reading the PIT (Samsung partition table), read-only"
+  # --no-reboot keeps the phone in download mode; the next session needs RESUME=1.
+  "$HEIMDALL" print-pit --no-reboot ${R:+"$R"} > "$PIT_TXT" 2>&1 || { tail -5 "$PIT_TXT"; die "print-pit failed (try RESUME=1)"; }
+  "$HEIMDALL" download-pit --output "$PIT_BIN" --no-reboot --resume >/dev/null 2>&1 || die "download-pit failed"
+  info "saved $PIT_TXT and $PIT_BIN (keep these: the partition map for recovery)"
+  info "next Heimdall command needs RESUME=1"
+}
+
+# Size of a partition in bytes, from the saved PIT dump.
+pit_bytes() {  # $1 = partition name
+  awk -v want="$1" '/Partition Block Count:/{c=$4} /Partition Name:/{if($3==want){print c*512; exit}}' "$PIT_TXT"
+}
+
+cmd_lk2nd() {
+  [ -x "$HEIMDALL" ] || cmd_tools
+  [ -f "$PIT_TXT" ] || die "run 'scripts/phone.sh pit' first (we check sizes against the partition map)"
+  step "Checking lk2nd-a500g.img"
+  [ -f "$LK2ND_IMG" ] || die "missing $LK2ND_IMG"
+  local got size boot
+  got="$(shasum -a 256 "$LK2ND_IMG" | cut -d' ' -f1)"
+  [ "$got" = "$LK2ND_SHA256" ] || die "sha256 mismatch: $got (expected $LK2ND_SHA256)"
+  size="$(wc -c < "$LK2ND_IMG" | tr -d ' ')"; boot="$(pit_bytes BOOT)"
+  [ -n "$boot" ] && [ "$size" -lt "$boot" ] || die "image ($size B) does not fit BOOT (${boot:-?} B)"
+  info "sha256 ok, $size bytes into BOOT ($boot bytes)"
+  require_download_mode
+  confirm "About to write lk2nd to the BOOT partition. Android will no longer boot (download mode still works; Knox WARRANTY VOID becomes 0x1)."
+  step "Flashing BOOT"
+  # --no-reboot: we reboot by hand so Vol Down can be held into lk2nd's fastboot.
+  "$HEIMDALL" flash --BOOT "$LK2ND_IMG" --no-reboot ${R:+"$R"}
+  step "Done. Now on the phone:"
+  info "1. Hold Vol Down + Power for ~8 s until the screen goes black (forced restart)."
+  info "2. Let go of Power only. Keep holding Vol Down (not Home: that is download mode)."
+  info "3. lk2nd's fastboot menu appears. Then: $FASTBOOT devices"
+}
+
+# ---------- Phase 3: build (in the Alpine VM; the phone is not needed) ----------
+host_tz() { readlink /etc/localtime 2>/dev/null | sed 's|.*/zoneinfo/||'; }
+
+ensure_build_vm() {
+  step "Build VM: Alpine aarch64, same CPU architecture as the phone"
+  VM_GUI=0 bash "$(dirname "$0")/vm-up.sh" | tail -2
+  local avail
+  avail="$(vm_ssh "df -m / | awk 'NR==2{print \$4}'")"
+  info "free in the VM: ${avail} MB"
+  [ "$avail" -ge 12000 ] || die "VM disk too small (pmbootstrap needs ~12 GB). Run: make vm-down; qemu-img resize cache/vm/disk.qcow2 32G; make vm-up (cloud-init grows / on boot)"
+}
+
+ensure_pmbootstrap() {
+  step "pmbootstrap $PMB_TAG + pmaports ($PMOS_CHANNEL)"
+  # kpartx (multipath-tools) and losetup: pmbootstrap maps the image's partitions.
+  vm_ssh "doas apk add -q git openssl losetup multipath-tools android-tools-img2simg android-tools-simg2img && doas modprobe loop" </dev/null
+  vm_ssh "set -e
+    [ -d ~/pmbootstrap ] || git clone -q $PMB_REPO ~/pmbootstrap
+    cd ~/pmbootstrap; git fetch -q --tags; git -c advice.detachedHead=false checkout -q $PMB_TAG
+    mkdir -p ~/.local/bin; ln -sf ~/pmbootstrap/pmbootstrap.py $VM_PMB
+    # Clone pmaports on the channel branch ourselves: on main the device is
+    # archived, and init's 'Continue? [n]' loops back to the device prompt.
+    a=$VM_WORK/cache_git/pmaports
+    [ -d \$a/.git ] || { mkdir -p \$(dirname \$a); git clone -q $PMAPORTS_REPO \$a; }
+    git -C \$a fetch -q origin; git -C \$a checkout -q $PMOS_CHANNEL; git -C \$a pull -q --ff-only || true
+    echo \"    pmbootstrap \$($VM_PMB --version), pmaports \$(git -C \$a log --oneline -1)\"" </dev/null
+}
+
+pmb_init() {
+  step "pmbootstrap init (answers come from the config file; Enter accepts each)"
+  vm_ssh "mkdir -p ~/.config $VM_STAGE && cat > $VM_STAGE/bookos-dev.pub" < "$SSH_KEY.pub"
+  vm_ssh "cat > ~/.config/pmbootstrap_v3.cfg" <<EOF
+[pmbootstrap]
+device = $PHONE_DEVICE
+ui = console
+service_manager = openrc
+is_default_channel = False
+user = user
+hostname = bookos
+extra_packages = cage,wlr-randr,seatd,py3-gobject3,webkit2gtk-4.1,mesa-dri-gallium,font-noto,tzdata,hyphen-en,openssh
+extra_space = 512
+ssh_keys = True
+ssh_key_glob = ~/bookos-phone/*.pub
+build_pkgs_on_install = False
+EOF
+  # shellcheck disable=SC2016  # $i expands in the VM's shell
+  vm_ssh "for i in \$(seq 40); do echo; done | timeout 600 $VM_PMB init > $VM_STAGE/init.log 2>&1; grep -q 'DONE!' $VM_STAGE/init.log" \
+    || { vm_ssh "tail -20 $VM_STAGE/init.log"; die "pmbootstrap init did not finish"; }
+  vm_ssh "$VM_PMB config | grep -E '^(device|ui|service_manager) '" | sed 's/^/    /'
+}
+
+pmb_install() {
+  step "pmbootstrap install (rootfs + bookOS packages -> $PHONE_DEVICE.img; log: logs/phone-install.log)"
+  [ "${FORCE:-}" = 1 ] && vm_ssh "$VM_PMB -y zap" </dev/null
+  # Random password for 'user', never shown: logins are by SSH key only.
+  # shellcheck disable=SC2016
+  vm_ssh "pw=\$(head -c 18 /dev/urandom | base64 | tr -d '/+='); $VM_PMB -y install --password \"\$pw\"" \
+    </dev/null > "$LOG_DIR/phone-install.log" 2>&1 \
+    || { tail -20 "$LOG_DIR/phone-install.log"; die "pmbootstrap install failed"; }
+  tail -3 "$LOG_DIR/phone-install.log" | sed 's/^/    /'
+}
+
+apply_bookos() {
+  step "bookOS on top: chroot into the image, provision.sh PHONE=1, sparse export"
+  local stage="$PHONE_DIR/payload"
+  rm -rf "$stage"; mkdir -p "$stage"
+  cp -R "$PROJECT_DIR/app/assets/ui" "$stage/ui"
+  cp "$PROJECT_DIR"/linux/{bookos.py,bookos-session,bookos-app,provision.sh,phone-image.sh} "$stage/"
+  # Optional Wi-Fi (WIFI_SSID=, WIFI_PSK=), written by you; never printed or
+  # passed on a command line. Staged copies are deleted right after use.
+  if [ -f "$PHONE_DIR/wifi.env" ]; then
+    cp "$PHONE_DIR/wifi.env" "$stage/wifi.env"; info "Wi-Fi: included from cache/phone/wifi.env"
+  else
+    info "Wi-Fi: none (create cache/phone/wifi.env with WIFI_SSID= and WIFI_PSK= to add it)"
+  fi
+  # install leaves its chroots mounted; release them before we loop-mount the image.
+  vm_ssh "$VM_PMB shutdown" </dev/null >/dev/null 2>&1
+  tar -C "$stage" -czf - . | vm_ssh "rm -rf $VM_STAGE/payload && mkdir -m 700 -p $VM_STAGE/payload && tar -xzf - -C $VM_STAGE/payload"
+  rm -f "$stage/wifi.env"
+  local rc=0
+  vm_ssh "doas env BOOKOS_TZ='$(host_tz)' BOOKOS_ZOOM='$PHONE_ZOOM' BOOKOS_RENDERER='$PHONE_RENDERER' \
+    sh $VM_STAGE/payload/phone-image.sh $VM_WORK/chroot_native/home/pmos/rootfs/$PHONE_DEVICE.img \
+    $VM_STAGE/payload $VM_STAGE/out" </dev/null | sed 's/^/    /' || rc=$?
+  vm_ssh "rm -f $VM_STAGE/payload/wifi.env" </dev/null
+  [ "$rc" = 0 ] || die "applying bookOS failed"
+  step "Copying the images to the Mac ($OUT_DIR)"
+  mkdir -p "$OUT_DIR"
+  local f
+  for f in boot.img "$PHONE_DEVICE.img"; do
+    vm_ssh "cat $VM_STAGE/out/$f" </dev/null > "$OUT_DIR/$f"
+    info "$f  $(du -h "$OUT_DIR/$f" | cut -f1)"
+  done
+}
+
+cmd_build() {
+  if [ -f "$OUT_DIR/built" ] && [ "${FORCE:-}" != 1 ]; then
+    step "Phone image already built in $OUT_DIR (FORCE=1 rebuilds)"; return 0
+  fi
+  ensure_project_key
+  rm -f "$OUT_DIR/built"
+  ensure_build_vm
+  ensure_pmbootstrap
+  pmb_init
+  pmb_install
+  apply_bookos
+  touch "$OUT_DIR/built"
+  step "Built. Next: phone in lk2nd fastboot, then make phone-flash"
+}
+
+# ---------- Phase 4: flash from lk2nd fastboot ----------
+require_lk2nd() {
+  [ -n "$FASTBOOT" ] || die "fastboot not found. Run: make setup"
+  local dev model
+  dev="$("$FASTBOOT" devices | awk '{print $1; exit}')"
+  [ -n "$dev" ] || die "no fastboot device. On the phone: Vol Down + Power ~8 s, release Power, keep holding Vol Down"
+  # Timeout (perl alarm: macOS has no `timeout`): a wedged lk2nd still enumerates
+  # on USB but never answers, and fastboot would wait forever.
+  model="$(perl -e 'alarm 15; exec @ARGV' "$FASTBOOT" getvar lk2nd:model 2>&1 | awk -F': ' '/lk2nd:model/{print $2}')" || true
+  [ -n "$model" ] || die "lk2nd is on USB but not answering. Unplug/replug the cable (ideally straight into the Mac, not a hub/adapter); if that fails, restart into lk2nd (Vol Down + Power, keep Vol Down)"
+  case "$model" in
+    *SM-A500G*) info "lk2nd fastboot: $model ($dev)" ;;
+    *) die "fastboot device is not lk2nd on an SM-A500G (model: '${model:-none}')" ;;
+  esac
+}
+
+cmd_flash() {
+  [ -f "$OUT_DIR/built" ] || die "no image yet. Run: make phone-build"
+  require_lk2nd
+  # Only userdata: the image holds an msdos table with pmOS_boot + pmOS_root,
+  # and lk2nd boots extlinux.conf from pmOS_boot. boot.img is NOT flashed: the
+  # mainline kernel + initramfs (~20 MiB) don't fit lk2nd's 12.5 MiB boot slot.
+  confirm "About to erase Android's userdata and write bookOS ($PHONE_DEVICE.img -> userdata). lk2nd and download mode are kept."
+  step "Flashing userdata (rootfs, sparse image)"
+  # -S 64M: smaller sparse chunks, so no single eMMC write runs long enough for
+  # macOS to give up on the USB read (seen: e00002ed after a 256 MB chunk).
+  "$FASTBOOT" -S 64M flash userdata "$OUT_DIR/$PHONE_DEVICE.img"
+  # A new image has new SSH host keys: forget the old ones (we just replaced the OS).
+  rm -f "$PHONE_DIR/known_hosts"
+  step "Rebooting into bookOS"
+  "$FASTBOOT" reboot
+  info "First boot grows the root filesystem to fill userdata; give it a minute."
+}
+
+# ---------- Phase 5: books + developer shell over USB networking ----------
+write_phone_ssh_config() {
+  cat > "$PHONE_SSH_CFG" <<EOF
+Host bookos-phone
+  HostName $PHONE_IP
+  User user
+  IdentityFile $SSH_KEY
+  IdentitiesOnly yes
+  StrictHostKeyChecking accept-new
+  UserKnownHostsFile $PHONE_DIR/known_hosts
+  ConnectTimeout 5
+  LogLevel ERROR
+EOF
+}
+phone_ssh() { ssh -F "$PHONE_SSH_CFG" -o BatchMode=yes bookos-phone "$@"; }
+WIFI_IP_FILE="$PHONE_DIR/wifi-ip"   # remembered on each connect; fallback when USB is down
+require_phone_net() {
+  write_phone_ssh_config
+  # Find the phone: USB (PHONE_IP) -> mDNS name bookos.local (avahi; may not
+  # cross Wi-Fi range extenders) -> the last Wi-Fi address we saw.
+  if ! ping -c1 -t2 "$PHONE_IP" >/dev/null 2>&1; then
+    local cand
+    for cand in bookos.local "$(cat "$WIFI_IP_FILE" 2>/dev/null)"; do
+      [ -n "$cand" ] || continue
+      if ping -c1 -t2 "$cand" >/dev/null 2>&1; then
+        PHONE_IP="$cand"; write_phone_ssh_config
+        info "USB network not answering; using Wi-Fi at $PHONE_IP"
+        break
+      fi
+    done
+  fi
+  # sshd starts a little after the USB network answers ping: retry ~30 s.
+  local _i ok=0
+  for _i in 1 2 3 4 5 6 7 8 9 10; do
+    phone_ssh true 2>/dev/null && { ok=1; break; }
+    sleep 3
+  done
+  if [ "$ok" = 1 ]; then
+    # The A5's RTC resets under mainline and there is no network time: set the
+    # clock from the Mac on every connect (swclock-offset keeps it across reboots).
+    phone_ssh "sudo -n date -s @$(date +%s) >/dev/null" || warn "could not set the phone's clock"
+    local wip
+    wip="$(phone_ssh "ip -o -f inet addr show wlan0 2>/dev/null" | awk '{split($4,a,"/"); print a[1]; exit}')" || true
+    [ -n "$wip" ] && echo "$wip" > "$WIFI_IP_FILE"
+    return 0
+  fi
+  die "can't reach the phone at $PHONE_IP. Is bookOS booted and the USB cable in? (macOS: System Settings > Network should show the phone's USB interface)"
+}
+
+cmd_books() {
+  require_phone_net
+  local n
+  n="$(find "$PROJECT_DIR/books" -maxdepth 1 -iname '*.epub' 2>/dev/null | wc -l | tr -d ' ')"
+  [ "$n" != 0 ] || die "no .epub files in books/"
+  step "Copying $n book(s) to /home/reader/Books on the phone"
+  (cd "$PROJECT_DIR/books" && find . -maxdepth 1 -iname '*.epub' -print0 | COPYFILE_DISABLE=1 xargs -0 tar -cf -) \
+    | phone_ssh 'sudo -n tar -xf - -C /home/reader/Books && sudo -n chown -R reader:reader /home/reader/Books'
+  info "done; the library picks them up when it is next shown"
+}
+
+# Push the bookOS app (UI + Linux shell) to the running phone; no rebuild/reflash.
+cmd_update() {
+  require_phone_net
+  confirm "About to replace the bookOS app on the phone (/usr/share/bookos, session scripts) and restart the reader."
+  step "Updating bookOS on the phone (UI, bookos.py, session scripts)"
+  local stage="$PHONE_DIR/update"
+  rm -rf "$stage"; mkdir -p "$stage"
+  cp -R "$PROJECT_DIR/app/assets/ui" "$stage/ui"
+  cp "$PROJECT_DIR"/linux/{bookos.py,bookos-session,bookos-app} "$stage/"
+  # shellcheck disable=SC2016  # $t expands on the phone
+  COPYFILE_DISABLE=1 tar -C "$stage" -cf - . | phone_ssh 'set -e; t=$(mktemp -d); tar -xf - -C "$t"
+    sudo -n rm -rf /usr/share/bookos/ui && sudo -n cp -R "$t/ui" /usr/share/bookos/ui
+    sudo -n install -m 755 "$t/bookos.py" /usr/share/bookos/bookos.py
+    sudo -n install -m 755 "$t/bookos-session" "$t/bookos-app" /usr/local/bin/
+    rm -rf "$t"
+    sudo -n pkill -f "^python3 /usr/share/bookos/bookos.py" || true'
+  rm -rf "$stage"
+  info "reader restarted (bookos-app relaunches it)"
+}
+
+cmd_ssh() {
+  require_phone_net
+  ssh -F "$PHONE_SSH_CFG" bookos-phone
+}
+
+case "${1:-}" in
+  tools) cmd_tools ;;
+  pit)   cmd_pit ;;
+  lk2nd) cmd_lk2nd ;;
+  build) cmd_build ;;
+  flash) cmd_flash ;;
+  books) cmd_books ;;
+  ssh)    cmd_ssh ;;
+  update) cmd_update ;;
+  *) die "usage: $0 tools|pit|lk2nd|build|flash|books|update|ssh" ;;
+esac

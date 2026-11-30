@@ -21,6 +21,210 @@ Paste this into Claude Code to start:
   succeeded on the third run), `LINUX_SDCARD=1`, `LINUX_PERMISSIVE=1`,
   `deploy FORCE=1`, `make down` / `make nuke`.
 
+## bookOS on the Galaxy A5 SM-A500G (`make phone-*`), started 2026-11-30
+Plan and background: PHONE.md. Script: `scripts/phone.sh`. Phase 0 was done from the
+download-mode screen (no adb: passcode unknown).
+```
+make phone-tools   # Heimdall (Grimler's fork, CLI only) built into cache/phone/Heimdall
+make phone-pit     # partition table -> cache/phone/a500g-pit.txt + a500g.pit (read-only)
+make phone-lk2nd   # heimdall flash --BOOT lk2nd-a500g.img (asks; RESUME=1 after a --no-reboot session)
+```
+- **Phase 1 done.** Download mode enumerates as `04e8:685d` "Sasmsung MSM8960".
+  Heimdall v2.2.2 from git.sr.ht/~grimler/Heimdall @8f3044d (`brew install cmake pkgconf`;
+  libusb was already there). PIT: 31 entries; BOOT = 26624 blocks = 13 MiB,
+  USERDATA = rest of the eMMC. Both PIT files are kept in `cache/phone/` for recovery.
+- **Phase 2 done: lk2nd flashed and the A500G match works.** `fastboot getvar all`
+  (full output incl. the detected display panel: `cache/phone/getvar-all.txt`):
+  model "Samsung Galaxy A5 (SM-A500G)", compatible `samsung,a5ltezh`, bootloader
+  `A500GXXS1CRJ1`, lk2nd `next-09fb57e`. lk2nd splits BOOT into `lk2nd` (512 KiB)
+  + `boot` (12.5 MiB); `userdata` is 11.9 GiB. The patch is verified: send it upstream.
+  Into lk2nd fastboot: Vol Down + Power ~8 s (forced restart), release Power, keep Vol Down.
+- Fixes:
+  1. After a Heimdall command with `--no-reboot` the bootloader is mid-protocol;
+     the next command needs `--resume` (`RESUME=1`), or it fails at the handshake.
+  2. `make help` hid `phone-lk2nd`: the target regex had no digits (`[a-z0-9-]` now).
+- **Phase 3 done: `make phone-build`** (Alpine VM, headless; ~3 min once cached).
+  pmbootstrap 3.12.1 (git tag), pmaports **v26.06**, device samsung-a5, UI console,
+  **OpenRC**, bookOS packages via `extra_packages` (so the root partition is sized
+  for them). Then `linux/phone-image.sh` (root, in the VM): sparse -> raw copy,
+  loop-mount, chroot, `provision.sh PHONE=1`, `mkinitfs`, back to sparse. Output:
+  `cache/phone/out/samsung-a5.img` (960 MB sparse, 2.1 GB data). Kernel 6.12.1-msm8916,
+  extlinux loads `msm8916-samsung-a5u-eur.dtb` (same as the lk2nd patch), panel
+  driver `panel-samsung-ea8061v-ams497ee01` present. Cmdline: pmOS `quiet splash`
+  + `/etc/kernel-cmdline.d/90-bookos.conf` (`loglevel=3 vt.global_cursor_default=0`).
+  PHONE=1 settings in `/etc/bookos/` (zoom 1.84, renderer gles2; no screen file:
+  native panel mode). sshd key-only with the project key; `doas` nopass for `user`.
+  Knobs in `config.env`: `PMOS_CHANNEL PMB_TAG PHONE_DEVICE PHONE_ZOOM PHONE_RENDERER PHONE_IP`.
+- Fixes (Phase 3):
+  3. **samsung-a5 is archived on pmaports main** (2026-07-24), so no binary device
+     package on edge. v26.06 still has it in `testing`, prebuilt. `build` clones pmaports
+     on the channel branch itself: on main, init's "archived, Continue? [n]" loops
+     back to the device prompt forever when answers are piped.
+  4. UI `none` no longer exists and selecting it silently switched to systemd; now
+     UI `console` + `service_manager = openrc` (provision.sh assumes OpenRC).
+  5. pmbootstrap 3.12 needs `kpartx` (Alpine `multipath-tools`) on the host.
+  6. `pmbootstrap init` is driven by pre-writing `~/.config/pmbootstrap_v3.cfg`; every
+     prompt then defaults to the config value, and 40 Enters finish it.
+  7. pmbootstrap leaves chroots mounted after install: `pmbootstrap shutdown` before
+     loop-mounting the image.
+  8. **The image is already Android-sparse** (`deviceinfo_flash_sparse`): loop-mounting
+     it showed no partitions. Expand with `simg2img`, re-sparse with `img2simg`
+     (Alpine splits these into `android-tools-img2simg` / `-simg2img`).
+  9. `provision.sh | sed` hid provision failures: `set -o pipefail` in phone-image.sh.
+  10. Mac disk: only ~20 GB free. Images are copied sparse (scp would inflate raw
+      images); the VM overlay was grown to 32G with `qemu-img resize`.
+  11. **boot.img (19.5 MiB) does not fit lk2nd's `boot` slot (12.5 MiB).** It isn't
+      needed: lk2nd boots extlinux from pmOS_boot inside userdata. `phone-flash`
+      writes userdata only.
+- **Phase 4 done: first flash boots bookOS on the phone** (2026-11-30). `make phone-flash`:
+  4 sparse chunks (lk2nd max-download 256 MB), 230 s. `Fetching super ... FAILED` is
+  harmless (newer fastboot probes for dynamic partitions; this phone has none).
+  Verified by photo: home screen with the EA8061V panel, cage + WebKitGTK, zoom 1.84 looks right.
+- **Phase 5 (in progress):** third image flashed; `sudo -n` works, War and Peace copied
+  (`make phone-books`), Wi-Fi at 192.168.29.198 this boot. `/api/diag` on the phone:
+  `ci_hdrc.0 configured high-speed`, extcon `USB=1 SDP=1 DCP=0` (cable detection is
+  right: a data port), `rt5033` battery charging. Library lists only the real book
+  after the dotfile fix (`make phone-update`).
+  - **Verified on the device:** book opens, tap and swipe page turns, Back/Home/Menu keys.
+  - **Still to verify (by hand):** long-press diagnostics page; Power on/off; resume
+    position after a reboot; gles2 renderer stable over time.
+  - **Next:** power button = screen off (backlight in `/sys/class/backlight`), battery %
+    in the status row (WebKitGTK has no navigator.getBattery: serve rt5033 capacity
+    from bookos.py), a bookOS plymouth splash, a release build without sshd/sudo/Wi-Fi
+    secrets, and upstream the lk2nd A500G patch.
+  - **USB networking works.** On later boots NetworkManager configured `usb0` itself
+    (~22 s after power-on); `/var/log/bookos-boot.txt` says so. The first boot's dead
+    link (`IOLinkStatus = 1`) has not come back. `bookos-usbnet.start` stays as a
+    safety net (it only acts after 45 s without 172.16.42.1 on usb0).
+  - **Wi-Fi works** (optional `cache/phone/wifi.env`: `WIFI_SSID=`, `WIFI_PSK=`; gitignored,
+    mode 600, written by the user). WCN3620 is 2.4 GHz only. `wlan0` comes up after the
+    firmware loads (not yet at 22 s). chronyd then fixes the clock. SSH over Wi-Fi works
+    (firewall accepts 22 everywhere; logins key-only). `phone.sh` saves the Wi-Fi IP to
+    `cache/phone/wifi-ip` on each connect and uses it when USB doesn't answer.
+  - **Diagnostics page:** long-press the home status bar (0.8 s) -> `/api/diag` from
+    `bookos.py`: USB controller state, extcon (cable type), power supplies, addresses,
+    nmcli, Wi-Fi, boot log. Absent on Android (no endpoint, nothing opens).
+  - **Clock** starts at 1970 (RTC reset). Fixed by NTP over Wi-Fi, or by `phone-ssh`/`phone-books`.
+- Fixes (Phase 4/5):
+  12. **pmOS ships sudo-rs, not doas**, and `user` has a random password: root needs
+      `/etc/sudoers.d/50-bookos` (`user ALL=(ALL) NOPASSWD: ALL`). `phone.sh` uses `sudo -n`.
+  13. sshd starts a few seconds after the USB network answers ping: `phone.sh` retries ~30 s.
+  14. busybox `ip` has no `-brief` (diagnostics use `ip -o -f inet addr`).
+  15. **The USB-C multiport adapter's hub gets stuck** after a failed transfer or a phone
+      reboot: the phone vanishes from USB (no log entries at all). Unplug the adapter
+      from the Mac for 10 s. If still nothing, re-seat the micro-USB cable at the phone.
+      Check lk2nd with repeated `getvar` before flashing.
+  16. A 256 MB sparse chunk timed out mid-write (`usb_read failed ... e00002ed`) and left
+      lk2nd wedged (enumerates, never answers). `phone-flash` now uses `fastboot -S 64M`
+      (16 chunks, 175 s), and the lk2nd check has a 15 s timeout (perl alarm).
+  18. A new image has new SSH host keys: `phone-flash` deletes `cache/phone/known_hosts`.
+  19. **macOS tar adds AppleDouble `._name` sidecars** (a phantom 588-byte "book").
+      `COPYFILE_DISABLE=1` in `phone.sh` and `os.sh` (os-books had the same bug), and
+      `bookos.py` skips dotfiles in ~/Books.
+  22. **Swipe didn't turn pages on the touchscreen** (taps did): `.tapzone` had no
+      `touch-action`, so WebKitGTK claimed the finger drag as a pan and sent
+      `pointercancel` instead of `pointerup`. Now `touch-action: none`.
+  23. **Hardware keys:** the kernel exposes Home (`GPIO Buttons`, KEY_HOMEPAGE), the
+      capacitive Back/Menu keys (`tm2-touchkey`, KEY_BACK/KEY_MENU) and Power
+      (`pm8941_pwrkey`). `bookos.py` catches XF86Back / XF86HomePage / XF86MenuKB on
+      the GTK window (before WebKit) and calls `bookosBack()` / `bookosHome()` /
+      `bookosMenu()` (reader toolbar). Power is still unmapped (next: screen off).
+  24. **Swipe, take 2:** `touch-action` alone didn't help: WebKitGTK (GTK3) gives touch
+      to the page as TouchEvents, and pointer events only for the mouse (taps worked
+      via synthesized clicks). Swipes now come from touchstart/touchend (touchmove
+      `preventDefault`); pointer events only for mouse/pen; a click < 400 ms after a
+      swipe is ignored. The diagnostics page lists the last 40 reader input events.
+  25. **Power key = screen off/on.** No backlight device (AMOLED; the panel driver
+      registers none), and cage 0.3.0 has no output power management (it creates
+      `wlr_output_manager_v1` only, so `wlopm` can't work; `wlr-randr --off` would drop
+      the output from the layout and re-paginate the book). So: XF86PowerOff ->
+      `bookosPower()` puts a black layer over everything (AMOLED black = no light),
+      which eats touches; Back/Home/Menu are ignored until Power again. Debounced
+      against key repeat. Real power saving = suspend (s2idle): next.
+      Instant on/off (a lock face and a fade were tried and dropped by the user).
+  26. **Home header (option B of 4 mockups):** the "bookOS" status row is gone; the date
+      line reads `MONDAY, NOVEMBER 30 · 4:13 PM` (date grey, time `--ink` 700, tabular
+      numerals, nowrap; battery slot after it, hidden while empty, e.g. on WebKitGTK).
+      The clock tick also refreshes date + greeting. Diagnostics long-press moved to
+      `.greeting`. Checked in headless Chrome at 391x696 (the phone's CSS viewport:
+      720 / 1.84); note headless `--window-size` lays out wider, so measure in an iframe.
+      On the phone since 2026-11-30 (`make phone-update`).
+  27. **Season greeting (feature module):** `app/assets/ui/greeting.js` defines
+      `window.bookosGreeting(date)` -> "<Season> <part of day>" ("Autumn afternoon").
+      India, common usage: Winter Dec-Feb, Summer Mar-May, Monsoon Jun-Sep, Autumn
+      Oct-Nov; parts: night <5, morning <12, afternoon <17, evening <22, night. Two
+      tables, no network/location. `bookos.js` `greeting()` is now a slot: it uses the
+      module if loaded, else the old "Good ...". Remove the `<script src="greeting.js">`
+      line in index.html to turn the feature off. Longest text ("Monsoon afternoon")
+      fits one line at 391 px.
+  28. **Root filesystem stuck at 1.5 GB** (615 MB free) although pmOS's first boot had
+      grown the partition (`loop0p2` = 11.4 GiB on `mmcblk0p27` = userdata): `resize2fs`
+      never ran. Fixed online (`sudo resize2fs /dev/loop0p2`: 11.0 GB, 9.7 GB free), and
+      `/etc/local.d/bookos-growfs.start` now runs it every boot (no-op once grown).
+  29. **Field guide module ("Animals of India", collectible, text only):**
+      `app/assets/ui/fieldguide.{js,css}` + data `fieldguide/animals.json` (139 animals,
+      152 KB) built by `make fieldguide-data` (`scripts/fieldguide-data.py` from
+      `scripts/fieldguide-animals.txt`: class | name | Wikipedia title). Home button
+      "Field guide · n / 139 seen" -> grid (class chips + Seen / Not seen; no search: no
+      on-screen keyboard) -> detail (scientific name, IUCN badge, Wikipedia lead,
+      "Mark as seen", attribution). Seen marks in localStorage. Base page gained
+      generic module hooks: `#home-extras` slot, `window.bookosOnBack(fn)`, events
+      `bookos:home` / `bookos:home-shown`. Data fixes: Wikipedia rate-limited per-page
+      requests (429) -> batched action API (20 titles/request), 1 req/s, Retry-After,
+      cache in `cache/fieldguide/`; Wikidata's EN item is Q96377276 (not Q11394);
+      statement ranks respected; subspecies fall back to the parent's IUCN status;
+      barn owl / cattle egret are the *Eastern* species (India), not the Western ones.
+      13 entries have no IUCN status on Wikidata (mostly unassessed invertebrates).
+      Detail page v2: Pokédex-style stat tiles (⚖️ weight · 🌿 habitat, one word · ⏳
+      lifespan) from the hand-compiled `scripts/fieldguide-stats.txt` (Wikidata had
+      mass for 28/139, lifespan for 1/139; "—" where not known well; marked
+      approximate); first paragraph clamped to 3 lines + "Read more" bottom sheet
+      (full text + credits); "Mark as seen" pinned in a footer. Back: sheet -> detail
+      -> grid -> home.
+  30. **Button-driven OS (`app/assets/ui/nav.js`):** Volume Down/Up move a black
+      highlight, Power short = select, Power held 0.5 s = lock (any press wakes).
+      Long press, not double press: a double press would delay every selection.
+      `bookos.py` maps XF86AudioLower/RaiseVolume -> `bookosKey('down'|'up')` and Power
+      press/release -> `bookosPowerDown()/Up()` (new key-release handler); the timing
+      is in JS. Generic rules: screens/overlays are `[data-layer]` (topmost visible
+      wins), rows `[data-nav]` (else visible buttons without `[data-nav-skip]`); a
+      layer without items scrolls its `[data-scroll]` and Power closes it; the reader
+      (`data-layer="reader"`): Volume turns pages, Power toggles the toolbar. Touch
+      clears the highlight. `data-nav-id` keeps the highlight across re-renders.
+      **Rows everywhere:** home = same-size single-line rows (Continue · Ebooks ·
+      Field guide; no sections), Library = one row per book (title, % or New),
+      Field guide = rows + a "Show: <filter> · n" row that cycles the filter
+      (replaces the chips). Simulated in headless Chrome with a static fake book API.
+  31. **Working without the cable** (only flashing needs USB). Found: after the Wi-Fi
+      dropped and rejoined (16:55; the SSID is a range extender), DHCPv4 got no answer;
+      NM still said "connected" (IPv6 worked, `ipv4.may-fail` defaults to yes), so the
+      phone had no IPv4 and the Mac couldn't reach it. Fixes, live and in provision.sh:
+      `ipv4.may-fail no` on the Wi-Fi connection (keeps retrying DHCPv4); avahi enabled
+      + firewall rule for UDP 5353 (`/etc/nftables.d/60_bookos-mdns.nft`) so the phone is
+      `bookos.local`; `phone.sh` looks for it via USB -> bookos.local -> last Wi-Fi IP.
+      mDNS answers over USB but not over this Wi-Fi (extenders often don't pass
+      multicast): a **DHCP reservation** for the phone's Wi-Fi MAC on the router is the
+      robust fix. Clock: crond + `/etc/periodic/15min/bookos-clock` runs pmOS's
+      `swclock-offset-shutdown`, so a forced reboot without network keeps the time.
+      Mobile data: modem remoteproc (`4080000`) offline, no ModemManager; firmware is
+      still in the MODEM partition. Bluetooth: `hci0` up, no BlueZ. Neither set up.
+  32. **Battery:** the A5's fuel gauge is the Richtek RT5033 (`rt5033-battery`):
+      `capacity` (the chip's own %, voltage-based, load-compensated via `voltage_ocv`),
+      `voltage_now`, `status`; no current/charge counters, so no software coulomb
+      counting. Charge limit 4.35 V (high-voltage Li-ion; empty ~3.4 V). Mainline
+      doesn't load Samsung's per-cell battery profile, so the % may drift near empty.
+      `bookos.py` serves `/api/battery`; the UI polls it every 60 s (Android/Chrome
+      keep `navigator.getBattery`). Shown **only when low**: a battery symbol + % in
+      the home date line and the reader footer, from < 15 %, hidden again > 17 %
+      (hysteresis). No automatic low-battery shutdown (user's choice).
+  21. `pkill -f /usr/share/bookos/bookos.py` over SSH also matched the remote shell's
+      own command line and killed the session (exit 255): anchor it, `"^python3 ..."`.
+  20. `make phone-update`: push UI + bookos.py + session scripts over SSH and restart
+      the reader, no rebuild or reflash (asks first).
+  17. Phone-side cable detection (SM5502 MUIC) was a suspect for "nothing on USB"; with
+      the hub resets it never needed fixing. The diagnostics page shows extcon state
+      if it comes back.
+
 ## bookOS: the Linux OS (`make os-*`), added 2026-11-30. This is the product.
 bookOS is an Alpine Linux appliance that boots straight into the reader, run in a
 phone-shaped QEMU emulator. No Android anywhere.

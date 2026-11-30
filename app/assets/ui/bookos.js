@@ -41,12 +41,44 @@
     else if (state.view === "library") renderLibrary();
   };
   window.bookosBack = () => {
+    if (asleep()) return true;
+    if ($("#diag")) { $("#diag").remove(); return true; }
+    for (const fn of backHooks) { try { if (fn()) return true; } catch { /* module error: ignore */ } }
     if (!$("#sheet-aa").hidden || !$("#sheet-toc").hidden) { closeSheets(); return true; }
     if (!$("#toolbar").hidden) { $("#toolbar").hidden = true; return true; }
     if (state.view === "reader") { show("library"); return true; }
     if (state.view === "library") { show("home"); return true; }
     return false;
   };
+  // Power key: screen "off". cage 0.3.0 has no output power management (DPMS),
+  // so this is a black layer: on AMOLED, black pixels emit no light. It eats
+  // every touch (no page turns in a pocket); only Power again wakes it.
+  const asleep = () => !!$("#sleep");
+  window.bookosPower = () => {
+    if (asleep()) { $("#sleep").remove(); tickClock(); return; }
+    const s = document.createElement("div");
+    s.id = "sleep"; s.className = "sleep";
+    for (const ev of ["pointerdown", "pointerup", "click", "touchstart", "touchmove", "touchend"]) {
+      s.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); }, { passive: false });
+    }
+    document.body.appendChild(s);
+  };
+  // Hooks for feature modules: take part in Back (return true = handled), and
+  // events "bookos:home" (Home pressed: close yourself) / "bookos:home-shown".
+  const backHooks = [];
+  window.bookosOnBack = (fn) => backHooks.push(fn);
+  // Hardware Home / Menu keys (the Linux shell maps them; Android has its own HOME).
+  window.bookosHome = () => {
+    if (asleep()) return;
+    window.dispatchEvent(new Event("bookos:home"));
+    if ($("#diag")) $("#diag").remove();
+    closeSheets(); $("#toolbar").hidden = true;
+    show("home");
+  };
+  // For nav.js: in the reader, Volume turns pages and Power opens the toolbar.
+  window.bookosPage = (dir) => (dir > 0 ? next() : prev());
+  window.bookosToggleToolbar = () => toggleToolbar();
+  window.bookosMenu = () => { if (!asleep() && state.view === "reader") toggleToolbar(); };
 
   // ---------- state ----------
   const state = {
@@ -188,7 +220,12 @@
       : `<span class="cover-fallback"><b>${esc(m.title)}</b><i>${esc(m.author)}</i></span>`;
   }
 
+  // The greeting is a slot: a feature module (greeting.js) may provide it via
+  // window.bookosGreeting(date); otherwise the plain "Good ..." below.
   function greeting() {
+    if (typeof window.bookosGreeting === "function") {
+      try { return window.bookosGreeting(new Date()); } catch { /* fall back */ }
+    }
     const h = new Date().getHours();
     return h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : h < 22 ? "Good evening" : "Good night";
   }
@@ -199,18 +236,13 @@
     let books = state.books;
     try { books = await refreshBooks(); } catch (e) { console.warn(e); }
     $("#book-count").textContent = books.length === 1 ? "1 book" : books.length + " books";
+    window.dispatchEvent(new Event("bookos:home-shown"));
 
     const last = store.get("last", null);
     const book = books.find((b) => b.id === last) || null;
-    $("#continue").hidden = !book;
+    $("#continue-card").hidden = !book;
     if (book) {
-      const p = progressOf(book.id);
-      const pct = p ? Math.round(p.pct) : 0;
-      $("#continue-cover").innerHTML = coverHTML(book);
       $("#continue-title").textContent = book.meta.title;
-      $("#continue-author").textContent = book.meta.author;
-      $("#continue-bar").style.width = pct + "%";
-      $("#continue-pct").textContent = pct + "%";
       $("#continue-card").onclick = () => openBook(book);
     }
   }
@@ -227,15 +259,14 @@
     for (const b of books) {
       const p = progressOf(b.id);
       const pct = p ? Math.round(p.pct) : 0;
-      const tile = document.createElement("button");
-      tile.type = "button"; tile.className = "tile";
-      tile.innerHTML = `
-        <span class="cover">${coverHTML(b)}${p ? `<span class="badge">${pct}%</span>` : ""}</span>
-        <span class="book-title">${esc(b.meta.title)}</span>
-        <span class="book-author">${esc(b.meta.author)}</span>
-        ${p ? `<span class="progress"><span class="progress-bar"><span style="width:${pct}%"></span></span></span>` : ""}`;
-      tile.onclick = () => openBook(b);
-      grid.appendChild(tile);
+      const row = document.createElement("button");
+      row.type = "button"; row.className = "row book";
+      row.dataset.nav = ""; row.dataset.navId = "book:" + b.id;
+      row.innerHTML = `<span class="row-icon"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 12c-4.5-3.2-10-4-16-3.4v27c6-.6 11.5.2 16 3.4 4.5-3.2 10-4 16-3.4v-27c-6-.6-11.5.2-16 3.4z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><path d="M24 12v27" stroke="currentColor" stroke-width="3"/></svg></span>
+        <span class="row-label">${esc(b.meta.title)}</span>
+        <span class="row-meta">${p ? pct + "%" : "New"}</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+      row.onclick = () => openBook(b);
+      grid.appendChild(row);
     }
   }
 
@@ -509,17 +540,42 @@
     // Swipes come from pointer events; taps from `click`, which fires last.
     // (Acting on pointerup let the follow-up click land on the toolbar that
     // had just opened under the finger, closing it again.)
-    let sx = 0, sy = 0, st = 0, moved = false;
-    zone.addEventListener("pointerdown", (e) => { sx = e.clientX; sy = e.clientY; st = Date.now(); moved = false; });
-    zone.addEventListener("pointermove", (e) => { if (Math.abs(e.clientX - sx) > 10 || Math.abs(e.clientY - sy) > 10) moved = true; });
-    zone.addEventListener("pointerup", (e) => {
-      const dx = e.clientX - sx, dy = e.clientY - sy;
+    // Touch arrives as TouchEvents in WebKitGTK (pointer events there are mouse
+    // only; a finger drag never produced pointerup), so swipes are read from
+    // touch events, and from pointer events only for a mouse or pen.
+    let sx = 0, sy = 0, st = 0, moved = false, lastSwipe = 0;
+    const begin = (x, y) => { sx = x; sy = y; st = Date.now(); moved = false; };
+    const track = (x, y) => { if (Math.abs(x - sx) > 10 || Math.abs(y - sy) > 10) moved = true; };
+    const end = (x, y) => {
+      const dx = x - sx, dy = y - sy;
       if (moved && Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) && Date.now() - st < 800) {
+        lastSwipe = Date.now();
         dx < 0 ? next() : prev();                    // swipe
       }
+    };
+    zone.addEventListener("touchstart", (e) => {
+      inputLog("touchstart", e.touches[0]);
+      if (e.touches.length === 1) begin(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: true });
+    zone.addEventListener("touchmove", (e) => {
+      inputLog("touchmove", e.touches[0]);
+      track(e.touches[0].clientX, e.touches[0].clientY);
+      if (e.cancelable) e.preventDefault();          // ours, not a scroll/pan
+    }, { passive: false });
+    zone.addEventListener("touchend", (e) => {
+      const t = e.changedTouches[0];
+      inputLog("touchend", t);
+      end(t.clientX, t.clientY);
     });
+    zone.addEventListener("touchcancel", (e) => inputLog("touchcancel", e.changedTouches[0]));
+    const isMouse = (e) => e.pointerType !== "touch";
+    zone.addEventListener("pointerdown", (e) => { inputLog("pointerdown/" + e.pointerType, e); if (isMouse(e)) begin(e.clientX, e.clientY); });
+    zone.addEventListener("pointermove", (e) => { if (isMouse(e) && e.buttons) track(e.clientX, e.clientY); });
+    zone.addEventListener("pointerup", (e) => { inputLog("pointerup/" + e.pointerType, e); if (isMouse(e)) end(e.clientX, e.clientY); });
+    zone.addEventListener("pointercancel", (e) => inputLog("pointercancel/" + e.pointerType, e));
     zone.addEventListener("click", (e) => {
-      if (moved) return;
+      inputLog("click", e);
+      if (moved || Date.now() - lastSwipe < 400) return;   // the tail of a swipe, not a tap
       const r = zone.getBoundingClientRect();
       const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
       if (y < 0.12) return toggleToolbar();          // top band: menu (like a Kindle)
@@ -554,14 +610,84 @@
   function tickClock() {
     const t = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     for (const el of document.querySelectorAll("[data-clock]")) el.textContent = t;
+    // The date line and greeting share the tick: right after midnight / at 12:00 etc.
+    if (state.view === "home") {
+      $("#greeting-day").textContent = new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+      $("#greeting-title").textContent = greeting();
+    }
+  }
+  // Battery: shown only when low. Appears below 15 %, disappears again only
+  // above 17 % (no flicker at the edge). The % is the fuel gauge's own estimate
+  // (Linux: RT5033 via GET /api/battery; Android/Chrome: navigator.getBattery).
+  const BATT_SVG = '<svg class="batt-icon" viewBox="0 0 24 12" aria-hidden="true">' +
+    '<rect x=".75" y=".75" width="19.5" height="10.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/>' +
+    '<rect x="21" y="3.5" width="2.25" height="5" rx="1" fill="currentColor"/>' +
+    '<rect x="2.5" y="2.5" width="3" height="7" rx=".8" fill="currentColor"/></svg>';
+  let battLow = false;
+  function paintBattery(pct, charging) {
+    if (typeof pct !== "number") return;
+    battLow = battLow ? pct <= 17 : pct < 15;
+    const html = battLow ? `${BATT_SVG}<span>${pct}%${charging ? " ⚡" : ""}</span>` : "";
+    for (const el of document.querySelectorAll("[data-battery]")) el.innerHTML = html;
   }
   async function battery() {
     try {
-      if (!navigator.getBattery) return;
-      const b = await navigator.getBattery();
-      const paint = () => { for (const el of document.querySelectorAll("[data-battery]")) el.textContent = Math.round(b.level * 100) + "%" + (b.charging ? " ⚡" : ""); };
-      paint(); b.onlevelchange = b.onchargingchange = paint;
-    } catch { /* not exposed */ }
+      if (navigator.getBattery) {
+        const b = await navigator.getBattery();
+        const p = () => paintBattery(Math.round(b.level * 100), b.charging);
+        p(); b.onlevelchange = b.onchargingchange = p;
+        return;
+      }
+    } catch { /* fall through to the Linux shell's endpoint */ }
+    const poll = async () => {
+      try {
+        const r = await fetch(`${ORIGIN}/api/battery`, { cache: "no-store" });
+        if (r.ok) { const j = await r.json(); paintBattery(j.pct, j.charging); }
+      } catch { /* no battery info: show nothing */ }
+    };
+    poll(); setInterval(poll, 60000);
+  }
+
+  // Last input events in the reader (type, position), shown on the diagnostics page.
+  const inputEvents = [];
+  function inputLog(type, p) {
+    const xy = p ? ` ${Math.round(p.clientX)},${Math.round(p.clientY)}` : "";
+    inputEvents.push(`${new Date().toTimeString().slice(0, 8)} ${type}${xy}`);
+    if (inputEvents.length > 40) inputEvents.shift();
+  }
+
+  // ---------- diagnostics: long-press the date/greeting on home (0.8 s) ----------
+  // The Linux shell serves /api/diag (USB controller + cable detection, network,
+  // NetworkManager, boot log). The Android shell has no such endpoint: nothing opens.
+  async function openDiag() {
+    let text;
+    try {
+      const r = await fetch(`${ORIGIN}/api/diag`, { cache: "no-store" });
+      if (!r.ok) return;
+      text = await r.text();
+    } catch { return; }
+    let box = $("#diag");
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "diag"; box.className = "diag"; box.dataset.layer = "";
+      box.innerHTML = '<div class="diag-bar"><span>Diagnostics</span>' +
+        '<button type="button" data-diag="refresh" data-nav-skip>Refresh</button>' +
+        '<button type="button" data-diag="close" data-nav-skip>Close</button></div><pre data-scroll></pre>';
+      box.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-diag]");
+        if (!b) return;
+        if (b.dataset.diag === "close") box.remove(); else openDiag();
+      });
+      document.body.appendChild(box);
+    }
+    box.querySelector("pre").textContent = text +
+      "\n== reader input events (last 40; newest last)\n" + (inputEvents.join("\n") || "(none yet: open a book and tap/swipe)");
+  }
+  for (const bar of document.querySelectorAll(".greeting")) {
+    let timer = 0;
+    const cancel = () => { clearTimeout(timer); timer = 0; };
+    bar.addEventListener("pointerdown", () => { cancel(); timer = setTimeout(() => { timer = 0; openDiag(); }, 800); });
+    for (const ev of ["pointerup", "pointerleave", "pointercancel"]) bar.addEventListener(ev, cancel);
   }
 
   // ---------- boot ----------
