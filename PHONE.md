@@ -118,7 +118,9 @@ userdata and boots `extlinux.conf` from the pmOS_boot partition.
   (WebKitGTK gets touch through cage/libinput; check that swipe still works,
   since mouse dragging was the only thing tested in QEMU).
 - Books: pmOS gives SSH over USB networking at **172.16.42.1**.
-  `make phone-books` = scp `books/*.epub` to `~reader/Books`.
+  `make phone-sync` copies your user data (`userdata/`: contacts, Wi-Fi, books) to the phone;
+  the OS image itself carries none of it. `make phone-backup` / `phone-restore` save and
+  restore the phone's reading progress, settings, field guide marks and contacts.
 - Next: screen-off on the power button and idle (backlight via
   `/sys/class/backlight`), battery % in the status row, a release build
   without sshd (same as the QEMU gaps).

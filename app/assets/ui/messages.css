@@ -1,0 +1,10 @@
+/* bookOS messages module (messages.js). Builds on phone.css's .ph layer/bar styles. */
+.msg-row .row-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.msg-row .row-meta { flex: none; }
+.msg-row.unread .row-label::before { content: "• "; }
+.msg-row:not(.unread) { border-color: var(--rule); color: var(--ink-2); }
+.msg-body { flex: 1; overflow-y: auto; }
+.msg-when { margin: 6px 0 14px; color: var(--ink-2); font-size: .85em; letter-spacing: .04em; text-transform: uppercase; }
+.msg-text { margin: 0; font: 1.15em/1.55 var(--serif); white-space: pre-wrap; word-break: break-word; }
+.msg-foot { padding: 10px var(--pad) calc(var(--safe-b) + 14px); border-top: 1px solid var(--rule); }
+.msg-del { width: 100%; }

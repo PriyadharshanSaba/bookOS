@@ -43,7 +43,8 @@
   window.bookosBack = () => {
     if (asleep()) return true;
     if ($("#diag")) { $("#diag").remove(); return true; }
-    for (const fn of backHooks) { try { if (fn()) return true; } catch { /* module error: ignore */ } }
+    // Newest hook first (a stack): a module that opens on top of another closes first.
+    for (const fn of [...backHooks].reverse()) { try { if (fn()) return true; } catch { /* module error: ignore */ } }
     if (!$("#sheet-aa").hidden || !$("#sheet-toc").hidden) { closeSheets(); return true; }
     if (!$("#toolbar").hidden) { $("#toolbar").hidden = true; return true; }
     if (state.view === "reader") { show("library"); return true; }

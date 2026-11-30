@@ -103,6 +103,8 @@
     consumed = false;
   };
 
+  // Let a module pre-highlight an item (e.g. "Answer" on an incoming call).
+  window.bookosNavFocus = (el) => setCur(el);
   window.bookosKey = (k) => (k === "down" ? move(1) : k === "up" ? move(-1) : k === "select" ? select() : undefined);
 
   document.addEventListener("pointerdown", clear, true);

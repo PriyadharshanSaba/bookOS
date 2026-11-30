@@ -37,10 +37,10 @@ git clone https://github.com/PriyadharshanSaba/bookOS.git
 cd bookOS
 ```
 
-**2. Add your books.** Copy your `.epub` files into the `books/` folder.
+**2. Add your books.** Copy your `.epub` files into `userdata/books/` (your personal data folder: never committed; see `userdata.example/`).
 ```sh
 mkdir -p books
-cp ~/Downloads/*.epub books/
+mkdir -p userdata/books && cp ~/Downloads/*.epub userdata/books/
 ```
 
 **3. Build bookOS.** This installs QEMU, downloads Alpine Linux, and turns it into bookOS.
@@ -103,7 +103,7 @@ Press **Ctrl + Option + G** to get your mouse back from the window.
 |---|---|
 | `make os-run` | Start bookOS |
 | `make os-down` | Turn bookOS off |
-| `make os-books` | Copy new books from `books/` into the running bookOS |
+| `make os-books` | Copy new books from `userdata/books/` into the running bookOS |
 | `make os-update` | Reinstall the reader after you change its code (no rebuild) |
 | `make os-build FORCE=1` | Rebuild bookOS from scratch (your books are copied in again) |
 | `make os-ssh` | Developer shell inside bookOS (the device itself has none) |
@@ -116,7 +116,7 @@ Press **Ctrl + Option + G** to get your mouse back from the window.
 | Problem | Fix |
 |---|---|
 | The phone looks the wrong size | bookOS sizes it for the screen the Terminal is on. Move Terminal to the other screen and run `make os-down` and `make os-run` again. |
-| The library is empty | Put `.epub` files in `books/`, then `make os-books` (bookOS must be running). |
+| The library is empty | Put `.epub` files in `userdata/books/`, then `make os-books` (bookOS must be running). |
 | A book doesn't open | It's probably DRM-protected (bought from a store). Only DRM-free EPUBs work. |
 | *bookOS is already running* | `make os-down` first, then `make os-run`. |
 | Black screen or no reader | Read the boot log in `logs/bookos-console.log`, or run `make os-ssh`. |
@@ -172,7 +172,8 @@ full history of fixes are in [HANDOFF.md](HANDOFF.md).
 ```
 linux/        bookOS for Linux: the reader, the session, and the OS setup script
 app/          the reader interface (app/assets/ui) + the Android app version
-books/        your .epub files (not committed)
+userdata/     your personal data: books, contacts, Wi-Fi, backups (not committed;
+              layout in userdata.example/, guarded by make check-private)
 scripts/      build and run scripts used by the Makefile (os.sh builds bookOS)
 config.env    settings for the Android and VM experiments
 Makefile      every command (make help)

@@ -4,7 +4,7 @@
 #
 #   scripts/08-app.sh build     compile + package + sign  -> cache/app/bookos.apk
 #   scripts/08-app.sh install   build, then adb install + launch
-#   scripts/08-app.sh books     push books/*.epub to the app's Books folder
+#   scripts/08-app.sh books     push userdata/books/*.epub to the app's Books folder
 #   scripts/08-app.sh kiosk     make bookOS the HOME app (OFF=1 restores the old one)
 #
 # What Gradle normally hides, step by step:
@@ -21,7 +21,7 @@ APP_DIR="$PROJECT_DIR/app"
 OUT="$CACHE_DIR/app"
 PKG="dev.bookos.reader"
 ACTIVITY="$PKG/.MainActivity"
-BOOKS_SRC="$PROJECT_DIR/books"
+BOOKS_SRC="$BOOKS_DIR"
 APP_API="${APP_API:-35}"
 
 android_jar() { echo "$ANDROID_HOME/platforms/android-$APP_API/android.jar"; }

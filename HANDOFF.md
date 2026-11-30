@@ -217,6 +217,64 @@ make phone-lk2nd   # heimdall flash --BOOT lk2nd-a500g.img (asks; RESUME=1 after
       keep `navigator.getBattery`). Shown **only when low**: a battery symbol + % in
       the home date line and the reader footer, from < 15 %, hidden again > 17 %
       (hysteresis). No automatic low-battery shutdown (user's choice).
+  33. **Calls (planned; Airtel SIM, outgoing + incoming, contacts + keypad).** Already on
+      the image: modem firmware via msm-firmware-loader (Samsung `modem`/`apnhlos`
+      partitions, read-only), `rmtfs` (stopped), `msm-modem`, `msm-modem-uim-selection`,
+      `q6voiced` (running), `soc-qcom-msm8916-ucm`. Missing: ModemManager. The modem
+      remoteproc (`4080000`, `mba.mbn`) has never been started, and there is no sound
+      card yet: on MSM8916 the audio DSP is part of the modem subsystem. No VoLTE on this
+      stack, so voice = 2G/3G (Airtel 2G works; Jio would not). **Phase 0 done:** `efs`,
+      `modemst1`, `modemst2`, `fsg`, `backup` copied read-only to `cache/phone/efs-backup/`
+      (sha256 verified on both ends; IMEI + radio calibration; restore with dd or Heimdall).
+      **Phase 1 done:** `rc-service rmtfs start` boots the modem (`rmtfs -s`; pmOS default
+      `rmtfs_avoid_writing="true"` keeps the modemst partitions untouched): `mba.mbn` ->
+      mpss "is now up" in ~5 s, the APR audio services register and the sound card
+      `samsung-a2015` appears; `/dev/wwan0qmi0` + two AT ports. `apk add modemmanager`
+      (1.25.95). Gotcha: the wwan device existed before ModemManager's udev rules were
+      installed, so it lacked `ID_MM_CANDIDATE=1` and MM ignored it; fixed with
+      `udevadm trigger --subsystem-match=wwan --action=add` (a normal boot has the
+      right order). `mmcli -m 0 -e`: Airtel (40445) registered home, LTE, signal 84%,
+      SIM active. Services rmtfs, msm-modem-uim-selection, modemmanager in `default`
+      (live and in provision.sh; modemmanager added to extra_packages). Still open:
+      enabling the modem automatically at boot; voice on LTE needs CSFB to 2G, else
+      `mmcli --set-allowed-modes=2g`.
+  34. **User data layer** (OS-engineering split, like Android /system vs /data): the OS
+      image is generic and reproducible; nothing personal is baked in (the Wi-Fi
+      password used to be). Personal data has one root per side: `userdata/` on the Mac
+      (gitignored, 700: `books/`, `contacts.txt`, `wifi.env`, `device/efs-backup/`,
+      `backups/`; template + docs in committed `userdata.example/`) and `/home/reader`
+      on the phone (`Books`, `Contacts.txt`, `.local/share/bookos` = WebKit storage:
+      progress, settings, field guide "seen"), plus the one NetworkManager file.
+      It moves only explicitly: `make phone-sync` (contacts + Wi-Fi + books; Wi-Fi file
+      built on the Mac, streamed over SSH stdin), `phone-backup` / `phone-restore`;
+      `phone-flash` warns that a reflash erases it. `wifi.env` is parsed, never sourced.
+      Guard: `make check-private` fails if a contact number or the Wi-Fi name/password
+      appears in tracked or staged files (prints only the kind, not the value);
+      `make hooks` installs it as pre-commit. Field guide animal entries are public
+      licensed content and stay in git; personal "seen" marks are user data.
+  35. **Messages (SMS) module:** `messages.{js,css}` + `bookos_phone.py` `messages()` /
+      `delete_sms()`. Text read over D-Bus (`Sms` properties; mmcli -K can't carry
+      multi-line text), works without root. 5 slots, FIFO: the watcher (every ~5 s)
+      deletes the oldest received SMS beyond 5 from the modem; short buzz on a new
+      one. Read state in localStorage, keyed sender+time (modem ids change across
+      reboots). Message -> Delete (press twice). Senders matched to contacts. polkit
+      adds `ModemManager1.Messaging`. **Layout (user's choice): no Messages screen.**
+      The Phone screen is one list: Keypad, first 3 contacts, All contacts, then the
+      up-to-5 messages as rows (phone.js slot `bookos:phone-list`, filled by
+      messages.js); unread count as a badge on the home Phone row
+      (`bookos:phone-badge`). Back hooks now run newest-first (a stack).
+      Messages stay on the modem/SIM: never in userdata backups or git.
+  36. **Regression caught:** removing the Wi-Fi block from provision.sh cut everything up
+      to the next marker, which by then also held the mDNS/clock, grow-fs, modem and
+      calls sections. Restored (committed ones verbatim from HEAD). Lesson: cut
+      between *adjacent* markers only, and diff section headers after big edits.
+  37. **Keyring leak fixed:** `/usr/lib/pam.d/base-session` has `-session optional
+      pam_gnome_keyring.so auto_start`, so every login session (each SSH connection,
+      each sudo) started a gnome-keyring-daemon that never exited (10 found, ~31 MB).
+      gnome-keyring is required by webkit2gtk, but the PAM module is its own
+      subpackage: `apk add '!gnome-keyring-pam'` removes it and pins it out (it's an
+      install_if package); the "-" lines are skipped when the module is missing. Verified:
+      new SSH login + 2 sudo -> 0 daemons. Also in provision.sh.
   21. `pkill -f /usr/share/bookos/bookos.py` over SSH also matched the remote shell's
       own command line and killed the session (exit 255): anchor it, `"^python3 ..."`.
   20. `make phone-update`: push UI + bookos.py + session scripts over SSH and restart

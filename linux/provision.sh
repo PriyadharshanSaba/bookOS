@@ -37,6 +37,7 @@ rm -rf /usr/share/bookos
 install -d /usr/share/bookos
 cp -R "$P/ui" /usr/share/bookos/ui
 install -m 755 "$P/bookos.py" /usr/share/bookos/bookos.py
+[ -f "$P/bookos_phone.py" ] && install -m 644 "$P/bookos_phone.py" /usr/share/bookos/bookos_phone.py
 install -m 755 "$P/bookos-session" /usr/local/bin/bookos-session
 install -m 755 "$P/bookos-app" /usr/local/bin/bookos-app
 
@@ -111,27 +112,8 @@ if [ "$PHONE" = 1 ]; then
   chmod 440 /etc/sudoers.d/50-bookos
   rc-update add sshd default >/dev/null
 
-  if [ -f "$P/wifi.env" ]; then
-    echo "==> Wi-Fi: NetworkManager connection (from cache/phone/wifi.env; root-only file)"
-    WIFI_SSID=""; WIFI_PSK=""
-    # shellcheck disable=SC1091
-    . "$P/wifi.env"
-    install -d -m 700 /etc/NetworkManager/system-connections
-    f=/etc/NetworkManager/system-connections/bookos-wifi.nmconnection
-    umask 077
-    {
-      printf '[connection]\nid=bookOS Wi-Fi\nuuid=%s\ntype=wifi\nautoconnect=true\n\n' "$(cat /proc/sys/kernel/random/uuid)"
-      printf '[wifi]\nmode=infrastructure\nssid=%s\n\n' "$WIFI_SSID"
-      printf '[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n\n' "$WIFI_PSK"
-      # may-fail=false: after a reconnect where DHCPv4 got no answer (seen with a
-      # range extender), keep retrying instead of settling for IPv6 only, which
-      # left the phone unreachable at its IPv4 address.
-      printf '[ipv4]\nmethod=auto\nmay-fail=false\n\n[ipv6]\nmethod=auto\n'
-    } > "$f"
-    umask 022
-    chmod 600 "$f"
-    echo "    network: $WIFI_SSID"
-  fi
+  # Wi-Fi is user data: it is not baked into the image. After flashing:
+  # make phone-sync (or phone-wifi) writes the NetworkManager connection.
 
   echo "==> bookos.local (mDNS via avahi) + clock saved every 15 min"
   # pmOS ships avahi but doesn't enable it, and its firewall drops mDNS.
@@ -159,6 +141,46 @@ root="$(awk '$2 == "/" {print $1}' /proc/mounts | tail -1)"
 [ -b "$root" ] && (resize2fs "$root" >/var/log/bookos-growfs.txt 2>&1 &)
 EOF
   chmod 755 /etc/local.d/bookos-growfs.start
+
+  echo "==> modem: rmtfs (starts the modem; avoid_writing keeps modemst1/2 untouched), SIM slot, ModemManager"
+  # On MSM8916 the audio DSP is inside the modem subsystem: no modem, no sound card.
+  for s in rmtfs msm-modem-uim-selection modemmanager; do rc-update add "$s" default >/dev/null; done
+
+  echo "==> calls + SMS: polkit for 'reader', audio group, modem enabled at boot"
+  # ModemManager's own polkit rule only allows plugdev users in an active
+  # (logind) session; bookOS has neither. Voice = calls, Messaging = SMS,
+  # Device.Control = enable the modem.
+  install -d -m 755 /etc/polkit-1/rules.d
+  cat > /etc/polkit-1/rules.d/50-bookos-phone.rules <<'EOF'
+// bookOS: the reader UI (user "reader") may place, answer and end calls, and read/delete SMS.
+polkit.addRule(function(action, subject) {
+    if (subject.user == "reader" &&
+        (action.id == "org.freedesktop.ModemManager1.Voice" ||
+         action.id == "org.freedesktop.ModemManager1.Messaging" ||
+         action.id == "org.freedesktop.ModemManager1.Device.Control")) {
+        return polkit.Result.YES;
+    }
+});
+EOF
+  addgroup reader audio 2>/dev/null || true
+  # ModemManager leaves a modem disabled (radio off) until asked; no incoming
+  # calls or SMS without this. Background: don't hold up the default runlevel.
+  cat > /etc/local.d/bookos-modem.start <<'EOF'
+#!/bin/sh
+(
+  for _ in $(seq 60); do mmcli -L 2>/dev/null | grep -q Modem/ && break; sleep 2; done
+  mmcli -m any -e >/var/log/bookos-modem.txt 2>&1
+) </dev/null >/dev/null 2>&1 &
+EOF
+  chmod 755 /etc/local.d/bookos-modem.start
+
+  echo "==> no keyring per login (gnome-keyring-pam leaked one daemon per SSH/sudo session)"
+  # gnome-keyring itself is required by webkit2gtk; only its PAM module goes.
+  # "!pkg" pins it out (it's an install_if package and would come back), and
+  # the "-session ... pam_gnome_keyring.so" lines in base-session are skipped
+  # silently when the module is missing.
+  apk del -q gnome-keyring-pam 2>/dev/null || true
+  grep -qx '!gnome-keyring-pam' /etc/apk/world || echo '!gnome-keyring-pam' >> /etc/apk/world
 
   echo "==> USB networking safety net + boot diagnostics (/var/log/bookos-boot.txt)"
   # pmOS's NetworkManager profile should put 172.16.42.1 on usb0. If it hasn't

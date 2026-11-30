@@ -1,0 +1,2 @@
+# bookOS contacts: one per line, "Name | number" (spaces in numbers are ignored).
+# Example | +91 00000 00000

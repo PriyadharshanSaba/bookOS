@@ -4,7 +4,7 @@
 S := scripts
 SSH_CFG := cache/ssh/config
 
-.PHONY: help all setup avd up rootfs deploy provision shell ssh-up ssh status stop down clean nuke os-build os-run os-books os-update os-ssh os-down app app-books app-kiosk vm-setup vm-up vm-ssh vm-desktop vm-down phone-tools phone-pit phone-lk2nd phone-build phone-flash phone-books phone-update phone-ssh fieldguide-data
+.PHONY: help all setup avd up rootfs deploy provision shell ssh-up ssh status stop down clean nuke os-build os-run os-books os-update os-ssh os-down app app-books app-kiosk vm-setup vm-up vm-ssh vm-desktop vm-down phone-tools phone-pit phone-lk2nd phone-build phone-flash phone-books phone-update phone-contacts phone-ssh phone-sync phone-wifi phone-backup phone-restore check-private hooks fieldguide-data
 
 help: ## Show this help
 	@awk 'BEGIN{FS=":.*## "} /^[a-z0-9-]+:.*## /{printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -57,7 +57,7 @@ os-build: ## OS: build the bookOS Linux image (FORCE=1 rebuilds)
 os-run: ## OS: boot bookOS in a phone window (SIZE=phone|small|large|ereader|tablet|tablet-land|WxH)
 	@bash $(S)/os.sh run
 
-os-books: ## OS: copy books/*.epub into the running bookOS
+os-books: ## OS: copy userdata/books/*.epub into the running bookOS
 	@bash $(S)/os.sh books
 
 os-update: ## OS: reinstall the bookOS app after editing it (no rebuild)
@@ -85,11 +85,33 @@ phone-build: ## Phone: build postmarketOS + bookOS in the Alpine VM (FORCE=1 reb
 phone-flash: ## Phone: flash the image from lk2nd fastboot (asks first)
 	@bash $(S)/phone.sh flash
 
-phone-books: ## Phone: copy books/*.epub over USB networking
+phone-books: ## Phone: copy userdata/books/*.epub (asks first)
 	@bash $(S)/phone.sh books
 
 phone-update: ## Phone: push the bookOS app to the running phone (asks first; no reflash)
 	@bash $(S)/phone.sh update
+
+phone-contacts: ## Phone: copy userdata/contacts.txt (asks first)
+	@bash $(S)/phone.sh contacts
+
+# User data layer: userdata/ (gitignored) <-> /home/reader on the phone. See userdata.example/.
+phone-sync: ## Phone: copy user data (contacts, Wi-Fi, books) to the phone (asks first)
+	@bash $(S)/phone.sh sync
+
+phone-wifi: ## Phone: save userdata/wifi.env on the phone (asks first)
+	@bash $(S)/phone.sh wifi
+
+phone-backup: ## Phone: copy the phone's user state (progress, seen marks, contacts) to userdata/backups
+	@bash $(S)/phone.sh backup
+
+phone-restore: ## Phone: put the newest backup (or BACKUP=file) back on the phone (asks first)
+	@bash $(S)/phone.sh restore
+
+check-private: ## Fail if any value from userdata/ appears in files git tracks or stages
+	@bash $(S)/check-private.sh
+
+hooks: ## Install the pre-commit hook that runs check-private
+	@printf '#!/bin/sh\nexec bash "$$(git rev-parse --show-toplevel)/scripts/check-private.sh"\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && echo "    pre-commit hook installed"
 
 phone-ssh: ## Phone: developer shell (ssh user@172.16.42.1)
 	@bash $(S)/phone.sh ssh
@@ -102,7 +124,7 @@ fieldguide-data: ## Field guide: rebuild animals.json from Wikipedia/Wikidata (M
 app: ## App: build + install + launch the bookOS ebook reader
 	@bash $(S)/08-app.sh install
 
-app-books: ## App: push books/*.epub to the device
+app-books: ## App: push userdata/books/*.epub to the device
 	@bash $(S)/08-app.sh books
 
 app-kiosk: ## App: make bookOS the launcher, an ebook-only device (OFF=1 to undo)

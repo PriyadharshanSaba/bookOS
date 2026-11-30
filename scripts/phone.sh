@@ -7,7 +7,9 @@
 #   scripts/phone.sh lk2nd    flash lk2nd-a500g.img to BOOT (download mode)   WRITES
 #   scripts/phone.sh build    postmarketOS + bookOS image, built in the Alpine VM (FORCE=1 rebuilds)
 #   scripts/phone.sh flash    flash the image from lk2nd fastboot               WRITES
-#   scripts/phone.sh books    copy books/*.epub to the phone (USB networking, else Wi-Fi)
+#   scripts/phone.sh sync     user data -> phone: contacts, Wi-Fi, books (also: books|contacts|wifi)  WRITES
+#   scripts/phone.sh backup   phone's user data (progress, seen marks, contacts) -> userdata/backups/
+#   scripts/phone.sh restore  newest backup (or BACKUP=file) -> phone                  WRITES
 #   scripts/phone.sh update   push the bookOS app to the running phone (no reflash)  WRITES
 #   scripts/phone.sh ssh      developer shell on the phone
 #
@@ -151,7 +153,7 @@ service_manager = openrc
 is_default_channel = False
 user = user
 hostname = bookos
-extra_packages = cage,wlr-randr,seatd,py3-gobject3,webkit2gtk-4.1,mesa-dri-gallium,font-noto,tzdata,hyphen-en,openssh
+extra_packages = cage,wlr-randr,seatd,py3-gobject3,webkit2gtk-4.1,mesa-dri-gallium,font-noto,tzdata,hyphen-en,openssh,modemmanager,alsa-utils
 extra_space = 512
 ssh_keys = True
 ssh_key_glob = ~/bookos-phone/*.pub
@@ -179,23 +181,14 @@ apply_bookos() {
   local stage="$PHONE_DIR/payload"
   rm -rf "$stage"; mkdir -p "$stage"
   cp -R "$PROJECT_DIR/app/assets/ui" "$stage/ui"
-  cp "$PROJECT_DIR"/linux/{bookos.py,bookos-session,bookos-app,provision.sh,phone-image.sh} "$stage/"
-  # Optional Wi-Fi (WIFI_SSID=, WIFI_PSK=), written by you; never printed or
-  # passed on a command line. Staged copies are deleted right after use.
-  if [ -f "$PHONE_DIR/wifi.env" ]; then
-    cp "$PHONE_DIR/wifi.env" "$stage/wifi.env"; info "Wi-Fi: included from cache/phone/wifi.env"
-  else
-    info "Wi-Fi: none (create cache/phone/wifi.env with WIFI_SSID= and WIFI_PSK= to add it)"
-  fi
+  cp "$PROJECT_DIR"/linux/{bookos.py,bookos_phone.py,bookos-session,bookos-app,provision.sh,phone-image.sh} "$stage/"
   # install leaves its chroots mounted; release them before we loop-mount the image.
   vm_ssh "$VM_PMB shutdown" </dev/null >/dev/null 2>&1
-  tar -C "$stage" -czf - . | vm_ssh "rm -rf $VM_STAGE/payload && mkdir -m 700 -p $VM_STAGE/payload && tar -xzf - -C $VM_STAGE/payload"
-  rm -f "$stage/wifi.env"
+  tar -C "$stage" -czf - . | vm_ssh "rm -rf $VM_STAGE/payload && mkdir -p $VM_STAGE/payload && tar -xzf - -C $VM_STAGE/payload"
   local rc=0
   vm_ssh "doas env BOOKOS_TZ='$(host_tz)' BOOKOS_ZOOM='$PHONE_ZOOM' BOOKOS_RENDERER='$PHONE_RENDERER' \
     sh $VM_STAGE/payload/phone-image.sh $VM_WORK/chroot_native/home/pmos/rootfs/$PHONE_DEVICE.img \
     $VM_STAGE/payload $VM_STAGE/out" </dev/null | sed 's/^/    /' || rc=$?
-  vm_ssh "rm -f $VM_STAGE/payload/wifi.env" </dev/null
   [ "$rc" = 0 ] || die "applying bookOS failed"
   step "Copying the images to the Mac ($OUT_DIR)"
   mkdir -p "$OUT_DIR"
@@ -243,7 +236,11 @@ cmd_flash() {
   # Only userdata: the image holds an msdos table with pmOS_boot + pmOS_root,
   # and lk2nd boots extlinux.conf from pmOS_boot. boot.img is NOT flashed: the
   # mainline kernel + initramfs (~20 MiB) don't fit lk2nd's 12.5 MiB boot slot.
-  confirm "About to erase Android's userdata and write bookOS ($PHONE_DEVICE.img -> userdata). lk2nd and download mode are kept."
+  local last; last="$(newest_backup)"
+  warn "Flashing erases the phone's user data too (reading progress, seen marks, contacts, Wi-Fi)."
+  info "newest backup: ${last:-none} (make phone-backup while bookOS runs, before entering lk2nd)"
+  info "afterwards: make phone-sync && make phone-restore"
+  confirm "About to erase the phone's userdata partition and write bookOS ($PHONE_DEVICE.img). lk2nd and download mode are kept."
   step "Flashing userdata (rootfs, sparse image)"
   # -S 64M: smaller sparse chunks, so no single eMMC write runs long enough for
   # macOS to give up on the USB read (seen: e00002ed after a 256 MB chunk).
@@ -304,17 +301,6 @@ require_phone_net() {
   die "can't reach the phone at $PHONE_IP. Is bookOS booted and the USB cable in? (macOS: System Settings > Network should show the phone's USB interface)"
 }
 
-cmd_books() {
-  require_phone_net
-  local n
-  n="$(find "$PROJECT_DIR/books" -maxdepth 1 -iname '*.epub' 2>/dev/null | wc -l | tr -d ' ')"
-  [ "$n" != 0 ] || die "no .epub files in books/"
-  step "Copying $n book(s) to /home/reader/Books on the phone"
-  (cd "$PROJECT_DIR/books" && find . -maxdepth 1 -iname '*.epub' -print0 | COPYFILE_DISABLE=1 xargs -0 tar -cf -) \
-    | phone_ssh 'sudo -n tar -xf - -C /home/reader/Books && sudo -n chown -R reader:reader /home/reader/Books'
-  info "done; the library picks them up when it is next shown"
-}
-
 # Push the bookOS app (UI + Linux shell) to the running phone; no rebuild/reflash.
 cmd_update() {
   require_phone_net
@@ -323,16 +309,122 @@ cmd_update() {
   local stage="$PHONE_DIR/update"
   rm -rf "$stage"; mkdir -p "$stage"
   cp -R "$PROJECT_DIR/app/assets/ui" "$stage/ui"
-  cp "$PROJECT_DIR"/linux/{bookos.py,bookos-session,bookos-app} "$stage/"
+  cp "$PROJECT_DIR"/linux/{bookos.py,bookos_phone.py,bookos-session,bookos-app} "$stage/"
   # shellcheck disable=SC2016  # $t expands on the phone
   COPYFILE_DISABLE=1 tar -C "$stage" -cf - . | phone_ssh 'set -e; t=$(mktemp -d); tar -xf - -C "$t"
     sudo -n rm -rf /usr/share/bookos/ui && sudo -n cp -R "$t/ui" /usr/share/bookos/ui
     sudo -n install -m 755 "$t/bookos.py" /usr/share/bookos/bookos.py
+    sudo -n install -m 644 "$t/bookos_phone.py" /usr/share/bookos/bookos_phone.py
     sudo -n install -m 755 "$t/bookos-session" "$t/bookos-app" /usr/local/bin/
     rm -rf "$t"
     sudo -n pkill -f "^python3 /usr/share/bookos/bookos.py" || true'
   rm -rf "$stage"
   info "reader restarted (bookos-app relaunches it)"
+}
+
+# ---------- User data layer ----------
+# The OS image is generic: no personal data, no secrets. Personal data lives in
+# $USERDATA_DIR on the Mac (gitignored; layout in userdata.example/) and under
+# /home/reader on the phone, plus the one NetworkManager file Wi-Fi needs. It
+# moves only through these explicit commands, and a reflash erases the phone's
+# copy (back it up first: make phone-backup).
+# Phone side: /home/reader/{Books,Contacts.txt,.local/share/bookos} (the last is
+# WebKit storage: reading progress, settings, field guide "seen" marks).
+
+ensure_userdata() {
+  mkdir -p "$USERDATA_DIR/books" "$USERDATA_DIR/device" "$USERDATA_DIR/backups"
+  chmod 700 "$USERDATA_DIR"
+  case "$USERDATA_DIR/" in
+    "$PROJECT_DIR"/*) git -C "$PROJECT_DIR" check-ignore -q "$USERDATA_DIR/contacts.txt" \
+        || die "$USERDATA_DIR is inside the repo but not gitignored: refusing to use it" ;;
+  esac
+}
+
+count_contacts() { grep -cE '^[^#].*\|' "$USERDATA_DIR/contacts.txt" 2>/dev/null || true; }
+count_books() { find "$BOOKS_DIR" -maxdepth 1 -iname '*.epub' 2>/dev/null | wc -l | tr -d ' '; }
+# KEY=value files are parsed, never sourced: a data file must not run as code.
+env_get() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -1 | sed -e "s/^[\"']//" -e "s/[\"']\$//"; }
+wifi_ssid() { env_get "$USERDATA_DIR/wifi.env" WIFI_SSID; }
+newest_backup() { find "$USERDATA_DIR/backups" -name 'phone-*.tar.gz' 2>/dev/null | sort | tail -1; }
+
+push_contacts() {
+  local f="$USERDATA_DIR/contacts.txt"
+  [ -f "$f" ] || { info "contacts: none ($f; see userdata.example/contacts.txt)"; return 0; }
+  # shellcheck disable=SC2016  # $f expands on the phone
+  phone_ssh 'f=/home/reader/Contacts.txt; sudo -n tee "$f" >/dev/null && sudo -n chown reader:reader "$f" && sudo -n chmod 600 "$f"' < "$f"
+  info "contacts: $(count_contacts) copied"
+}
+
+push_wifi() {
+  local f="$USERDATA_DIR/wifi.env" ssid psk uuid
+  [ -f "$f" ] || { info "Wi-Fi: none ($f; see userdata.example/wifi.env)"; return 0; }
+  ssid="$(env_get "$f" WIFI_SSID)"
+  psk="$(env_get "$f" WIFI_PSK)"
+  [ -n "$ssid" ] && [ -n "$psk" ] || die "$f needs WIFI_SSID= and WIFI_PSK="
+  uuid="$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_DNS, "bookos-wifi-" + sys.argv[1]))' "$ssid")"
+  # Built here, streamed over SSH stdin: the password is never on a command
+  # line, in a log, or in an OS image. may-fail=false: keep retrying DHCPv4
+  # after a reconnect (seen with a range extender) instead of IPv6 only.
+  # shellcheck disable=SC2016  # $f expands on the phone
+  printf '[connection]\nid=bookOS Wi-Fi\nuuid=%s\ntype=wifi\nautoconnect=true\n\n[wifi]\nmode=infrastructure\nssid=%s\n\n[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n\n[ipv4]\nmethod=auto\nmay-fail=false\n\n[ipv6]\nmethod=auto\n' \
+    "$uuid" "$ssid" "$psk" \
+    | phone_ssh 'f=/etc/NetworkManager/system-connections/bookos-wifi.nmconnection; sudo -n install -d -m 700 /etc/NetworkManager/system-connections && sudo -n tee "$f" >/dev/null && sudo -n chmod 600 "$f" && sudo -n nmcli connection reload'
+  info "Wi-Fi: '$ssid' saved"
+}
+
+push_books() {
+  local n; n="$(count_books)"
+  [ "$n" != 0 ] || { info "books: none in $BOOKS_DIR"; return 0; }
+  (cd "$BOOKS_DIR" && find . -maxdepth 1 -iname '*.epub' -print0 | COPYFILE_DISABLE=1 xargs -0 tar -cf -) \
+    | phone_ssh 'sudo -n tar -xf - -C /home/reader/Books && sudo -n chown -R reader:reader /home/reader/Books'
+  info "books: $n copied (the library picks them up when next shown)"
+}
+
+cmd_sync() {
+  ensure_userdata
+  require_phone_net
+  confirm "About to copy user data to the phone: $(count_contacts) contact(s), Wi-Fi '$(wifi_ssid || true)', $(count_books) book(s)."
+  step "Syncing $USERDATA_DIR -> phone"
+  push_contacts; push_wifi; push_books
+}
+cmd_books()    { ensure_userdata; require_phone_net; confirm "About to copy $(count_books) book(s) to the phone."; push_books; }
+cmd_contacts() { ensure_userdata; require_phone_net; confirm "About to copy $(count_contacts) contact(s) to the phone."; push_contacts; }
+cmd_wifi()     { ensure_userdata; require_phone_net; confirm "About to save Wi-Fi '$(wifi_ssid || true)' on the phone."; push_wifi; }
+
+# Read-only on the phone: its user state (progress, settings, seen marks,
+# contacts) plus the list of books, into $USERDATA_DIR/backups/.
+cmd_backup() {
+  ensure_userdata
+  require_phone_net
+  local out; out="$USERDATA_DIR/backups/phone-$(date +%Y%m%d-%H%M%S).tar.gz"
+  step "Backing up the phone's user data -> $out"
+  # shellcheck disable=SC2016  # expands on the phone
+  phone_ssh 'cd /home/reader && ls Books > /tmp/bookos-books.txt 2>/dev/null; sudo -n tar -czf - --exclude=".local/share/bookos/*cache*" .local/share/bookos Contacts.txt -C /tmp bookos-books.txt 2>/dev/null; rm -f /tmp/bookos-books.txt' > "$out" \
+    || { rm -f "$out"; die "backup failed"; }
+  chmod 600 "$out"
+  info "$(tar -tzf "$out" | wc -l | tr -d ' ') files, $(du -h "$out" | cut -f1)"
+}
+
+# Put the newest (or BACKUP=file) backup back: reader state + contacts.
+cmd_restore() {
+  ensure_userdata
+  local b="${BACKUP:-$(newest_backup)}"
+  [ -f "$b" ] || die "no backup in $USERDATA_DIR/backups (make phone-backup)"
+  require_phone_net
+  confirm "About to restore $(basename "$b") onto the phone (reading progress, settings, seen marks, contacts) and restart the reader."
+  # Stop the reader first (WebKit keeps its storage open), then unpack. The
+  # session restarts by itself: bookos-app -> cage exits -> inittab login.
+  # shellcheck disable=SC2016  # expands on the phone
+  phone_ssh 'set -e; t=$(mktemp -d); tar -xzf - -C "$t"
+    sudo -n kill $(pgrep -f "^/bin/sh /usr/local/bin/bookos-app") $(pgrep -f "^python3 /usr/share/bookos/bookos.py") 2>/dev/null || true
+    sleep 1
+    sudo -n rm -rf /home/reader/.local/share/bookos
+    sudo -n mkdir -p /home/reader/.local/share
+    sudo -n cp -a "$t/.local/share/bookos" /home/reader/.local/share/ 2>/dev/null || true
+    [ -f "$t/Contacts.txt" ] && sudo -n cp "$t/Contacts.txt" /home/reader/Contacts.txt
+    sudo -n chown -R reader:reader /home/reader/.local /home/reader/Contacts.txt 2>/dev/null || true
+    rm -rf "$t"' < "$b"
+  info "restored; the reader restarts in a few seconds"
 }
 
 cmd_ssh() {
@@ -349,5 +441,10 @@ case "${1:-}" in
   books) cmd_books ;;
   ssh)    cmd_ssh ;;
   update) cmd_update ;;
-  *) die "usage: $0 tools|pit|lk2nd|build|flash|books|update|ssh" ;;
+  sync)     cmd_sync ;;
+  contacts) cmd_contacts ;;
+  wifi)     cmd_wifi ;;
+  backup)   cmd_backup ;;
+  restore)  cmd_restore ;;
+  *) die "usage: $0 tools|pit|lk2nd|build|flash|update|ssh | sync|books|contacts|wifi|backup|restore" ;;
 esac

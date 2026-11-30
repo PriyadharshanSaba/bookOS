@@ -6,6 +6,8 @@
 <title>bookOS</title>
 <link rel="stylesheet" href="bookos.css">
 <link rel="stylesheet" href="fieldguide.css">  <!-- optional feature module: field guide -->
+<link rel="stylesheet" href="phone.css">  <!-- optional feature module: calls -->
+<link rel="stylesheet" href="messages.css">  <!-- optional feature module: SMS (uses phone.css) -->
 </head>
 <body>
 
@@ -140,6 +142,8 @@
 <script src="greeting.js"></script>  <!-- optional feature module: season greeting -->
 <script src="bookos.js"></script>
 <script src="nav.js"></script>  <!-- button navigation: Volume = move, Power = select / hold to lock -->
-<script src="fieldguide.js"></script>  <!-- optional feature module: field guide (after bookos.js: uses its hooks) -->
+<script src="fieldguide.js"></script>  <!-- before phone.js: Back closes the guide first -->
+<script src="phone.js"></script>  <!-- optional feature module: calls (Linux + ModemManager) -->
+<script src="messages.js"></script>  <!-- optional feature module: SMS, 5 slots FIFO -->  <!-- optional feature module: field guide (after bookos.js: uses its hooks) -->
 </body>
 </html>

@@ -9,6 +9,9 @@ same web UI (app/assets/ui) runs unchanged:
   /api/entries/{id}    JSON list of {name,size} inside one EPUB (for % read)
   /book/{id}/{path}    one file from inside the EPUB zip (no unpacking)
   /api/battery         {"pct", "charging", "status", "mv"} from the fuel gauge (Linux only)
+  /api/phone/...       calls (optional module bookos_phone.py): GET status,
+                       contacts, messages; POST dial {number}, answer/hangup
+                       {path}, delete-sms {path}
   /api/diag            plain-text device diagnostics (Linux only; the UI shows
                        it on a long-press of the status bar)
 
@@ -25,6 +28,11 @@ import threading
 import urllib.parse
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+try:                         # optional feature module (needs ModemManager + a modem)
+    import bookos_phone as PHONE
+except ImportError:
+    PHONE = None
 
 import gi
 
@@ -126,6 +134,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, fh.read(), mime_of(f))
             if path == "/api/books":
                 return self.send(200, json.dumps(LIB.list()).encode(), "application/json")
+            if path == "/api/phone/status":
+                st = PHONE.status() if PHONE else {"available": False, "calls": []}
+                return self.send(200, json.dumps(st).encode(), "application/json")
+            if path == "/api/phone/messages":
+                return self.send(200, json.dumps(PHONE.messages() if PHONE else {"max": 0, "messages": []}).encode(), "application/json")
+            if path == "/api/phone/contacts":
+                return self.send(200, json.dumps(PHONE.contacts() if PHONE else []).encode(), "application/json")
             if path == "/api/battery":
                 b = battery()
                 if b is None:
@@ -227,6 +242,30 @@ def diagnostics():
     return "\n".join(out) + "\n"
 
 
+def _do_post(self):
+    path = urllib.parse.urlsplit(self.path).path
+    try:
+        n = min(int(self.headers.get("Content-Length") or 0), 4096)
+        body = json.loads(self.rfile.read(n) or b"{}")
+    except (ValueError, OSError):
+        return self.send(400, b"bad request")
+    if not PHONE or not path.startswith("/api/phone/"):
+        return self.send(404, b"not found")
+    action = path[len("/api/phone/"):]
+    if action == "dial":
+        res = PHONE.dial(body.get("number", ""))
+    elif action in ("answer", "hangup"):
+        res = getattr(PHONE, action)(body.get("path", ""))
+    elif action == "delete-sms":
+        res = PHONE.delete_sms(body.get("path", ""))
+    else:
+        return self.send(404, b"not found")
+    return self.send(200, json.dumps(res).encode(), "application/json")
+
+
+Handler.do_POST = _do_post
+
+
 def start_server():
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     srv.daemon_threads = True
@@ -246,6 +285,8 @@ def ui_zoom(width_px):
 
 def main():
     start_server()
+    if PHONE:
+        PHONE.start()            # watches for calls (no-op without mmcli)
 
     data = os.path.join(GLib.get_user_data_dir(), "bookos")
     cache = os.path.join(GLib.get_user_cache_dir(), "bookos")
