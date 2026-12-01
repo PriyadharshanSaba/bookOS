@@ -8,3 +8,9 @@ logs/
 books/
 __pycache__/
 *.pyc
+
+# macOS Finder metadata
+.DS_Store
+
+# Personal data: books, contacts, Wi-Fi, device backups (userdata.example/ shows the layout)
+/userdata/

@@ -4,16 +4,27 @@
 #
 # After this, the OS boots like an appliance:
 #   kernel (quiet) -> OpenRC -> auto-login "reader" on tty1 -> cage -> bookOS
+#
+# PHONE=1: a real phone (postmarketOS image, run in a chroot of the image by
+# scripts/phone.sh build). Packages are already in the image (pmbootstrap
+# install sized the partition for them), pmOS brings its own udev, there is no
+# QEMU fw_cfg (fixed settings go to /etc/bookos/), and the boot loader is
+# lk2nd + extlinux instead of GRUB. Knobs: BOOKOS_ZOOM, BOOKOS_RENDERER, BOOKOS_TZ.
 set -eu
 P=/tmp/bookos-payload
+PHONE="${PHONE:-0}"
 
-echo "==> packages"
-apk update -q
-apk add -q cage wlr-randr seatd eudev py3-gobject3 webkit2gtk-4.1 \
-  mesa-dri-gallium font-noto tzdata hyphen-en
+if [ "$PHONE" = 1 ]; then
+  echo "==> packages: already in the image (pmbootstrap install)"
+else
+  echo "==> packages"
+  apk update -q
+  apk add -q cage wlr-randr seatd eudev py3-gobject3 webkit2gtk-4.1 \
+    mesa-dri-gallium font-noto tzdata hyphen-en
 
-echo "==> devices: udev (libinput finds the touchscreen/pointer through it)"
-setup-devd udev >/dev/null 2>&1 || true
+  echo "==> devices: udev (libinput finds the touchscreen/pointer through it)"
+  setup-devd udev >/dev/null 2>&1 || true
+fi
 rc-update add seatd default >/dev/null
 
 echo "==> the reader user (no password, no shell access from the UI)"
@@ -26,9 +37,29 @@ rm -rf /usr/share/bookos
 install -d /usr/share/bookos
 cp -R "$P/ui" /usr/share/bookos/ui
 install -m 755 "$P/bookos.py" /usr/share/bookos/bookos.py
+for m in bookos_phone.py bookos_calendar.py; do
+  [ -f "$P/$m" ] && install -m 644 "$P/$m" "/usr/share/bookos/$m"
+done
 install -m 755 "$P/bookos-session" /usr/local/bin/bookos-session
 install -m 755 "$P/bookos-app" /usr/local/bin/bookos-app
 
+if [ "$PHONE" = 1 ] && [ -f "$P/bookosd.py" ]; then
+  echo "==> bookosd: the hardware layer (lock button = panel off + UI frozen)"
+  install -m 644 "$P/bookosd.py" /usr/share/bookos/bookosd.py
+  install -m 755 "$P/bookosd.initd" /etc/init.d/bookosd
+  rc-update add bookosd default >/dev/null
+fi
+
+if [ "$PHONE" = 1 ]; then
+  echo "==> fixed device settings in /etc/bookos (native panel mode, no screen file)"
+  install -d /etc/bookos
+  echo "${BOOKOS_ZOOM:-1.84}" > /etc/bookos/zoom
+  echo "${BOOKOS_RENDERER:-gles2}" > /etc/bookos/renderer
+  chmod 644 /etc/bookos/*
+  if [ -n "${BOOKOS_TZ:-}" ] && [ -f "/usr/share/zoneinfo/$BOOKOS_TZ" ]; then
+    ln -sf "/usr/share/zoneinfo/$BOOKOS_TZ" /etc/localtime
+  fi
+else
 echo "==> boot-time screen size from QEMU fw_cfg"
 grep -qx qemu_fw_cfg /etc/modules 2>/dev/null || echo qemu_fw_cfg >> /etc/modules
 cat > /etc/local.d/bookos.start <<'EOF'
@@ -50,9 +81,15 @@ fi
 EOF
 chmod 755 /etc/local.d/bookos.start
 rc-update add local default >/dev/null
+fi
 
 echo "==> auto-login on tty1 straight into bookOS; no other consoles"
-sed -i -e 's|^tty1::.*|tty1::respawn:/bin/login -f reader|' -e '/^tty[2-6]::/d' /etc/inittab
+if grep -q '^tty1::' /etc/inittab; then
+  sed -i -e 's|^tty1::.*|tty1::respawn:/bin/login -f reader|' -e '/^tty[2-6]::/d' /etc/inittab
+else
+  sed -i '/^tty[2-6]::/d' /etc/inittab
+  echo 'tty1::respawn:/bin/login -f reader' >> /etc/inittab
+fi
 cat > /home/reader/.profile <<'EOF'
 # On the device's screen (tty1), the only thing to run is bookOS.
 if [ "$(tty)" = "/dev/tty1" ]; then exec /usr/local/bin/bookos-session; fi
@@ -66,6 +103,125 @@ if [ -f /etc/default/grub ]; then
     's|^GRUB_CMDLINE_LINUX_DEFAULT="|GRUB_CMDLINE_LINUX_DEFAULT="quiet loglevel=3 vt.global_cursor_default=0 |' \
     /etc/default/grub
   grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1
+fi
+
+if [ "$PHONE" = 1 ]; then
+  # pmOS assembles the kernel command line from kernel-cmdline.d fragments
+  # (its base already has "quiet"); mkinitfs regenerates extlinux.conf + boot.img.
+  install -d /etc/kernel-cmdline.d
+  echo "loglevel=3 vt.global_cursor_default=0" > /etc/kernel-cmdline.d/90-bookos.conf
+
+  echo "==> developer access (USB networking / Wi-Fi): key-only sshd, passwordless sudo for 'user'"
+  install -d /etc/ssh/sshd_config.d
+  printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\n' > /etc/ssh/sshd_config.d/50-bookos.conf
+  # pmOS ships sudo-rs (not doas); /etc/sudoers has @includedir /etc/sudoers.d.
+  # 'user' has a random password nobody knows, so sudo must not ask for one.
+  install -d -m 750 /etc/sudoers.d
+  echo "user ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/50-bookos
+  chmod 440 /etc/sudoers.d/50-bookos
+  rc-update add sshd default >/dev/null
+
+  # Wi-Fi is user data: it is not baked into the image. After flashing:
+  # make phone-sync (or phone-wifi) writes the NetworkManager connection.
+
+  echo "==> bookos.local (mDNS via avahi) + clock saved every 15 min"
+  # pmOS ships avahi but doesn't enable it, and its firewall drops mDNS.
+  printf 'table inet filter {\n\tchain input {\n\t\tudp dport 5353 accept comment "mDNS: bookos.local"\n\t}\n}\n' \
+    > /etc/nftables.d/60_bookos-mdns.nft
+  rc-update add avahi-daemon default >/dev/null
+  # The RTC doesn't keep real time; pmOS's swclock-offset saves the offset only
+  # at a clean shutdown, so save it periodically too (a forced reboot then keeps
+  # roughly the right time without network).
+  cat > /etc/periodic/15min/bookos-clock <<'EOF'
+#!/bin/sh
+# bookOS: save the clock offset (pmOS swclock-offset) so a reboot without network keeps the time.
+exec /usr/bin/swclock-offset-shutdown
+EOF
+  chmod 755 /etc/periodic/15min/bookos-clock
+  rc-update add crond default >/dev/null
+
+  echo "==> grow the root filesystem to its partition on boot (no-op once grown)"
+  # pmOS's first boot grows the root partition inside userdata, but on this
+  # device the ext4 filesystem stayed 1.5 GB of an 11.4 GB partition. ext4 can
+  # grow while mounted; resize2fs says "Nothing to do" when it already fits.
+  cat > /etc/local.d/bookos-growfs.start <<'EOF'
+#!/bin/sh
+root="$(awk '$2 == "/" {print $1}' /proc/mounts | tail -1)"
+[ -b "$root" ] && (resize2fs "$root" >/var/log/bookos-growfs.txt 2>&1 &)
+EOF
+  chmod 755 /etc/local.d/bookos-growfs.start
+
+  echo "==> modem: rmtfs (starts the modem; avoid_writing keeps modemst1/2 untouched), SIM slot, ModemManager"
+  # On MSM8916 the audio DSP is inside the modem subsystem: no modem, no sound card.
+  for s in rmtfs msm-modem-uim-selection modemmanager; do rc-update add "$s" default >/dev/null; done
+
+  echo "==> calls + SMS: polkit for 'reader', audio group, modem enabled at boot"
+  # ModemManager's own polkit rule only allows plugdev users in an active
+  # (logind) session; bookOS has neither. Voice = calls, Messaging = SMS,
+  # Device.Control = enable the modem.
+  install -d -m 755 /etc/polkit-1/rules.d
+  cat > /etc/polkit-1/rules.d/50-bookos-phone.rules <<'EOF'
+// bookOS: the reader UI (user "reader") may place, answer and end calls, and read/delete SMS.
+polkit.addRule(function(action, subject) {
+    if (subject.user == "reader" &&
+        (action.id == "org.freedesktop.ModemManager1.Voice" ||
+         action.id == "org.freedesktop.ModemManager1.Messaging" ||
+         action.id == "org.freedesktop.ModemManager1.Device.Control")) {
+        return polkit.Result.YES;
+    }
+});
+EOF
+  addgroup reader audio 2>/dev/null || true
+
+  # Unused hardware off, Wi-Fi only on external power, modem 2G + enabled at boot.
+  # Also run live by `make phone-update` (phone-hw.sh --live).
+  install -d /usr/local/sbin && install -m 755 "$P/phone-hw.sh" /usr/local/sbin/bookos-phone-hw
+  /usr/local/sbin/bookos-phone-hw
+
+  echo "==> no keyring per login (gnome-keyring-pam leaked one daemon per SSH/sudo session)"
+  # gnome-keyring itself is required by webkit2gtk; only its PAM module goes.
+  # "!pkg" pins it out (it's an install_if package and would come back), and
+  # the "-session ... pam_gnome_keyring.so" lines in base-session are skipped
+  # silently when the module is missing.
+  apk del -q gnome-keyring-pam 2>/dev/null || true
+  grep -qx '!gnome-keyring-pam' /etc/apk/world || echo '!gnome-keyring-pam' >> /etc/apk/world
+
+  echo "==> USB networking safety net + boot diagnostics (/var/log/bookos-boot.txt)"
+  # pmOS's NetworkManager profile should put 172.16.42.1 on usb0. If it hasn't
+  # within 45 s, do it ourselves (same as pmOS's tethering dispatcher), so the
+  # developer can always get in. Runs in the background: inittab starts tty1
+  # (bookOS) only after the default runlevel, which includes local.d, finishes.
+  cat > /etc/local.d/bookos-usbnet.start <<'EOF'
+#!/bin/sh
+(
+  ok=0
+  for _ in $(seq 45); do
+    ip -4 addr show usb0 2>/dev/null | grep -q 'inet 172.16.42.1/' && { ok=1; break; }
+    sleep 1
+  done
+  {
+    echo "== bookos-usbnet: $(date), uptime $(cut -d' ' -f1 /proc/uptime) s"
+    if [ "$ok" = 1 ]; then
+      echo "NetworkManager configured usb0"
+    else
+      echo "usb0 NOT configured after 45 s: fallback (ip + unudhcpd)"
+      ip link set usb0 up
+      ip addr add 172.16.42.1/16 dev usb0
+      pgrep -x unudhcpd >/dev/null || unudhcpd -i usb0 -s 172.16.42.1 -c 172.16.42.2 &
+    fi
+    echo "== ip addr"; ip addr
+    echo "== nmcli device"; nmcli device 2>&1
+    echo "== nmcli device show usb0"; nmcli device show usb0 2>&1
+    echo "== nmcli connection"; nmcli connection 2>&1
+    echo "== rc-status"; rc-status -a 2>&1
+    echo "== kernel: usb / gadget"; dmesg | grep -iE 'usb|gadget|ncm|udc|ci_hdrc' | tail -40
+    echo "== processes"; ps -o pid,args
+  } > /var/log/bookos-boot.txt 2>&1
+  sync
+) </dev/null >/dev/null 2>&1 &
+EOF
+  chmod 755 /etc/local.d/bookos-usbnet.start
+  rc-update add local default >/dev/null
 fi
 
 echo "bookos" > /etc/hostname

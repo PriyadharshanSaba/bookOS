@@ -7,6 +7,9 @@ RUNDIR=/tmp/xdg-$(id -u)
 mkdir -p "$RUNDIR" && chmod 700 "$RUNDIR"
 export XDG_RUNTIME_DIR="$RUNDIR"
 export LIBSEAT_BACKEND=seatd
-export WLR_RENDERER=pixman          # CPU rendering: the VM GPU has no 3D
+# Renderer per device: pixman = CPU (the QEMU VM's GPU has no 3D); the phone
+# sets gles2 in /etc/bookos/renderer (Adreno 306 + freedreno).
+WLR_RENDERER="$(cat /etc/bookos/renderer 2>/dev/null)"
+export WLR_RENDERER="${WLR_RENDERER:-pixman}"
 export GDK_BACKEND=wayland
 exec cage -s -- /usr/local/bin/bookos-app >"$RUNDIR/session.log" 2>&1

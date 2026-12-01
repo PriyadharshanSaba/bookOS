@@ -1,0 +1,144 @@
+# bookOS field guide: animals you can see in India.
+# One per line: class | common name | Wikipedia article title (if different)
+# Order = guide number (#001 is the first line). Classes: Mammal, Bird, Reptile,
+# Amphibian, Fish, Invertebrate. Rebuild the data with: make fieldguide-data
+
+Mammal | Bengal tiger
+Mammal | Asiatic lion
+Mammal | Indian leopard
+Mammal | Snow leopard
+Mammal | Clouded leopard
+Mammal | Fishing cat
+Mammal | Jungle cat
+Mammal | Rusty-spotted cat
+Mammal | Caracal
+Mammal | Indian elephant
+Mammal | Indian rhinoceros
+Mammal | Gaur
+Mammal | Wild water buffalo
+Mammal | Nilgai
+Mammal | Blackbuck
+Mammal | Chital
+Mammal | Sambar deer
+Mammal | Barasingha
+Mammal | Indian muntjac
+Mammal | Kashmir stag
+Mammal | Chinkara
+Mammal | Four-horned antelope
+Mammal | Nilgiri tahr
+Mammal | Himalayan tahr
+Mammal | Indian wild ass
+Mammal | Sloth bear
+Mammal | Asian black bear
+Mammal | Red panda
+Mammal | Dhole
+Mammal | Indian wolf
+Mammal | Golden jackal
+Mammal | Bengal fox
+Mammal | Striped hyena
+Mammal | Indian grey mongoose
+Mammal | Asian palm civet
+Mammal | Honey badger
+Mammal | Smooth-coated otter
+Mammal | Indian pangolin
+Mammal | Indian crested porcupine
+Mammal | Indian flying fox
+Mammal | Rhesus macaque
+Mammal | Bonnet macaque
+Mammal | Lion-tailed macaque
+Mammal | Gray langur
+Mammal | Nilgiri langur
+Mammal | Western hoolock gibbon
+Mammal | Indian giant squirrel
+Mammal | Indian palm squirrel
+Mammal | Ganges river dolphin
+Mammal | Dugong
+Mammal | Wild boar
+Mammal | Indian hare
+Bird | Indian peafowl
+Bird | Great Indian bustard
+Bird | Sarus crane
+Bird | Black-necked crane
+Bird | Indian vulture
+Bird | Bar-headed goose
+Bird | Greater flamingo
+Bird | Painted stork
+Bird | Asian openbill
+Bird | Spot-billed pelican
+Bird | Oriental darter
+Bird | Great hornbill
+Bird | Malabar grey hornbill
+Bird | Indian grey hornbill
+Bird | Rose-ringed parakeet
+Bird | Alexandrine parakeet
+Bird | Common kingfisher
+Bird | White-throated kingfisher
+Bird | Indian roller
+Bird | Asian koel
+Bird | Common myna
+Bird | House crow
+Bird | Red-vented bulbul
+Bird | Oriental magpie-robin
+Bird | Indian paradise flycatcher
+Bird | Indian pitta
+Bird | Baya weaver
+Bird | Purple sunbird
+Bird | Coppersmith barbet
+Bird | Greater coucal
+Bird | Black drongo
+Bird | Spotted owlet
+Bird | Indian eagle-owl
+Bird | Barn owl | Eastern barn owl
+Bird | Shikra
+Bird | Crested serpent eagle
+Bird | Black kite
+Bird | Brahminy kite
+Bird | Osprey
+Bird | Peregrine falcon
+Bird | Red junglefowl
+Bird | Grey junglefowl
+Bird | Himalayan monal
+Bird | Indian pond heron
+Bird | Cattle egret | Eastern cattle egret
+Bird | Little grebe
+Bird | Rock dove
+Bird | Lesser florican
+Bird | Jerdon's courser
+Reptile | King cobra
+Reptile | Indian cobra
+Reptile | Common krait
+Reptile | Russell's viper
+Reptile | Saw-scaled viper | Echis carinatus
+Reptile | Indian rock python
+Reptile | Green vine snake | Ahaetulla nasuta
+Reptile | Mugger crocodile
+Reptile | Saltwater crocodile
+Reptile | Gharial
+Reptile | Indian star tortoise
+Reptile | Olive ridley sea turtle
+Reptile | Leatherback sea turtle
+Reptile | Bengal monitor
+Reptile | Indian chameleon
+Reptile | Oriental garden lizard
+Reptile | Indian flying lizard | Draco dussumieri
+Amphibian | Indian bullfrog
+Amphibian | Purple frog
+Amphibian | Malabar gliding frog
+Amphibian | Asian common toad
+Amphibian | Himalayan newt
+Fish | Golden mahseer
+Fish | Hilsa | Ilish
+Fish | Rohu
+Fish | Catla
+Fish | Whale shark
+Fish | Ganges shark
+Invertebrate | Giant honey bee
+Invertebrate | Asian honey bee | Apis cerana
+Invertebrate | Common Mormon
+Invertebrate | Blue Mormon
+Invertebrate | Southern birdwing
+Invertebrate | Atlas moth
+Invertebrate | Kaiser-i-Hind
+Invertebrate | Indian red scorpion | Hottentotta tamulus
+Invertebrate | Peacock tarantula | Poecilotheria metallica
+Invertebrate | Coconut crab

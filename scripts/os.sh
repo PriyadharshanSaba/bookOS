@@ -3,7 +3,7 @@
 #
 #   scripts/os.sh build     Alpine cloud image -> bookOS (FORCE=1 rebuilds)
 #   scripts/os.sh run       boot it in a phone window   (SIZE=phone|small|large|ereader|tablet|tablet-land|WxH)
-#   scripts/os.sh books     copy books/*.epub into the running OS
+#   scripts/os.sh books     copy userdata/books/*.epub into the running OS
 #   scripts/os.sh update    re-install the bookOS app files (after editing them)
 #   scripts/os.sh ssh       developer shell (the device itself has no shell)
 #   scripts/os.sh down      power off (ACPI)
@@ -177,7 +177,7 @@ install_payload() {
   local stage="$OS_DIR/payload"
   rm -rf "$stage"; mkdir -p "$stage"
   cp -R "$PROJECT_DIR/app/assets/ui" "$stage/ui"
-  cp "$PROJECT_DIR/linux/bookos.py" "$PROJECT_DIR/linux/bookos-session" \
+  cp "$PROJECT_DIR/linux/bookos.py" "$PROJECT_DIR/linux/bookos_phone.py" "$PROJECT_DIR/linux/bookos_calendar.py" "$PROJECT_DIR/linux/bookos-session" \
      "$PROJECT_DIR/linux/bookos-app" "$stage/"
   step "Installing bookOS into the image"
   tar -C "$stage" -czf - . | os_ssh 'rm -rf /tmp/bookos-payload && mkdir -p /tmp/bookos-payload && tar -xzf - -C /tmp/bookos-payload'
@@ -191,10 +191,10 @@ install_payload() {
 
 push_books() {
   local n
-  n="$(find "$PROJECT_DIR/books" -maxdepth 1 -iname '*.epub' 2>/dev/null | wc -l | tr -d ' ')"
-  if [ "$n" = "0" ]; then warn "No .epub files in books/ (add some, then: make os-books)"; return 0; fi
+  n="$(find "$BOOKS_DIR" -maxdepth 1 -iname '*.epub' 2>/dev/null | wc -l | tr -d ' ')"
+  if [ "$n" = "0" ]; then warn "No .epub files in $BOOKS_DIR (add some, then: make os-books)"; return 0; fi
   step "Copying $n book(s) into /home/reader/Books"
-  (cd "$PROJECT_DIR/books" && find . -maxdepth 1 -iname '*.epub' -print0 | xargs -0 tar -cf -) \
+  (cd "$BOOKS_DIR" && find . -maxdepth 1 -iname '*.epub' -print0 | COPYFILE_DISABLE=1 xargs -0 tar -cf -) \
     | os_ssh 'doas tar -xf - -C /home/reader/Books && doas chown -R reader:reader /home/reader/Books'
 }
 

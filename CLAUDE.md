@@ -33,6 +33,10 @@ scripts/shell.sh         interactive shell (adb shell -t) or one-off command
 scripts/down.sh          stop chroot, adb emu kill
 scripts/os.sh            bookOS Linux OS: build/run the Alpine+cage image in QEMU (make os-*)
 linux/                   bookOS on Linux: bookos.py (GTK+WebKit reader), session, provision.sh
+linux/bookosd.py         hardware layer (root service): lock = panel off + UI frozen; tests in linux/tests
+linux/power-probe.sh     read-only CPU/wakeup probe streamed by `make phone-power`
+linux/phone-hw.sh        hardware policy (root): unused drivers blacklisted, Wi-Fi on external power, modem 2G
+app/assets/ui/idle.js    dim when idle + call guard (policy; bookosd does the hardware); node tests in linux/tests
 scripts/08-app.sh        bookOS Android app: hand-built APK, install, books, kiosk
 app/                     bookOS Android app (Java WebView shell + assets/ui web UI)
 scripts/vm-*.sh          plain Alpine VM in QEMU (own kernel + OpenRC, no Android)
