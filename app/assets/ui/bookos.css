@@ -62,7 +62,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .greeting-batt { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .greeting-batt:empty { display: none; }
 .greeting-batt::before { content: " · "; color: var(--ink-3); }
-/* Low-battery symbol (shown below 15 %): outline battery + % */
+/* Battery: plugged in = % + bolt; low (below 15 %) = outline symbol + % */
 [data-battery] .batt-icon { width: 1.5em; height: .75em; vertical-align: -.05em; margin-right: .3em; }
 .greeting-batt { color: var(--ink); font-weight: 700; }
 .foot-batt { margin: 0 auto; color: var(--ink); font-weight: 600; }
@@ -242,5 +242,12 @@ input[type=range]::-webkit-slider-thumb {
   word-break: break-word; font: 11px/1.35 ui-monospace, "Noto Sans Mono", monospace; }
 
 /* ---------- screen off (Power key): black layer above everything ---------- */
+/* idle.js (phone only): base = normal brightness (the panel has no brightness
+   control; AMOLED draws less for darker pixels), dim = idle in menus,
+   blank = call guard. Below .sleep. */
+#dim { position: fixed; inset: 0; z-index: 999; cursor: none; touch-action: none; }
+#dim.base { background: rgba(0, 0, 0, 0.6); pointer-events: none; }
+#dim.dim { background: rgba(0, 0, 0, 0.85); }
+#dim.blank { background: #000; }
 .sleep { position: fixed; inset: 0; z-index: 1000; background: #000; cursor: none;
   touch-action: none; }

@@ -300,6 +300,101 @@ make phone-lk2nd   # heimdall flash --BOOT lk2nd-a500g.img (asks; RESUME=1 after
       (4) `phone-sync` rewrote the Wi-Fi file every time, making NetworkManager
       reconnect (a calendar fetch then failed with DNS EAI_AGAIN); Wi-Fi sync is now
       idempotent (sha256 compare, write only on change).
+  39. **Power analysis (2026-12-01):** `make phone-power` (SECS=30) streams
+      `linux/power-probe.sh` (read-only) and reports deltas of kernel counters: CPU busy,
+      forks/s, interrupts/s by source, per-process CPU, cpufreq residency, cpuidle depth;
+      saved to `logs/power/`. `make phone-drain ACTION=start|stop|report`: on-phone
+      logger (%, voltage, ocv, load every 300 s) -> %/h over the last unplugged run
+      (RT5033 has no current sensor, so drain over time is the only battery truth).
+      **Baseline, idle on home, screen on: 15 % busy, 17 forks/s, ~1,290 irq/s,** CPU at
+      800-998 MHz 78 % of the time. Cause: the modem watcher ran `mmcli` every second
+      plus one per call object, and ModemManager kept 5 terminated calls (6 processes/s;
+      each a new system-bus connection + GetManagedObjects: dbus-daemon 11.5 %,
+      ModemManager 4.6 %, polkitd). UI also polls every 1 s (phone.js) and 3 s
+      (messages.js). The kernel has `CONFIG_SUSPEND` unset (pmOS turned it off for
+      MSM8916 in the 6.1 upgrade: "little advantage", wake-up trouble).
+  40. **bookosd, the hardware layer (phase 1: lock button).** Direction (user): build an
+      OS layer that alone talks to hardware (modem, speaker, mic, display, keys), on a
+      stripped-down Linux, from first principles. `linux/bookosd.py` (root, OpenRC
+      `bookosd`, log `/var/log/bookosd.log`, never frozen; blocks in select() with no
+      timeout unless Power is held = zero idle wakeups). Hold Power 0.5 s: inhibit
+      touch + other keys (`/sys/class/input/*/inhibited`: the driver closes, touch IC
+      powers down) -> move bookos-app's process tree into `/sys/fs/cgroup/bookos-ui`
+      and freeze it (cgroup v2) -> `wlr-randr --off` as reader (cage supports
+      wlr-output-management; DPMS Off, MDSS genpd off-0) -> after the release, EVIOCGRAB
+      Power. Power press: output on -> thaw -> un-inhibit -> ungrab on release (the UI
+      never sees it). Freezing before output-off avoids the re-pagination noted in 25.
+      `/run/bookosd.active` tells bookos.py; nav.js then skips its black layer.
+      Start/exit force awake. State machine `Lock` is pure; tests:
+      `python3 -m unittest discover -s linux/tests`. **Measured asleep: 0.2 % busy,
+      59 irq/s, cores 99.5-100 % in cpu-sleep-0; sleep ~0.42 s, wake ~0.5 s. Verified by
+      hand on the phone (4 cycles).** Gap: the modem watcher is in bookos.py, so it
+      freezes: calls/SMS unnoticed while asleep (accepted). Next: modem into bookosd
+      (ModemManager D-Bus signals, no polling), then a drain test vs baseline, then strip
+      pmOS services one by one with the probe; kernel suspend only if a floor remains.
+  41. **Modem lessons + bookosd phase 2a (2026-12-01).** (1) The modem had drifted to BSNL
+      3G (40471, `searching`, ~20 %) though Airtel LTE was audible (`mmcli --3gpp-scan`).
+      (2) **Never `mmcli -d`/`-e` here:** it powered the SIM interface down and the
+      firmware didn't bring it back (`qmicli --uim-get-card-status`: slot 1
+      `possibly-removed`; MM `failed: sim-missing`). Recovery, in this order: stop MM ->
+      `qmicli -d /dev/wwan0qmi0 --device-open-qmi --uim-sim-power-off=1` then `-on=1` ->
+      `rc-service msm-modem-uim-selection restart` -> `rc-service modemmanager start` ->
+      registered LTE 100 %. After that the SIM/NV SMS stores answer `DeviceNotReady`
+      (SMS still arrive, but aren't stored on the SIM) until a reboot. (3) **ModemManager
+      is D-Bus activated:** any `mmcli` call (the 1 s watcher) restarts it, outside
+      OpenRC, so `rc-service` can't stop it; freeze `bookos-ui` first. (4) `pgrep -f
+      <path>` over SSH matches your own shell: use `[q]mi-proxy`-style patterns. (5) The
+      SIM's "own number" field held the user's own number, not the SIM's; Airtel
+      USSD `*282#` was rejected. Airtel multi-part promos often stay `receiving`
+      forever (pieces missing); `qmicli` has no raw read, but PyGObject `Qmi`
+      (WmsListMessages needs a tag, WmsRawRead) works through `qmi-proxy`.
+      **bookosd 2a:** GLib main loop (Power fd + system bus); subscribes by interface
+      (path changes on re-probe; subscribing never activates MM) to
+      `Modem.Voice.CallAdded` and `Modem.Messaging.Added`. Incoming call while asleep ->
+      `Lock.external_wake()` -> panel on + thaw; the UI's watcher shows the call and
+      rings. Idle: 0 CPU ticks in 30 s. **Verified:** locked -> call -> screen on in
+      ~0.65 s, rang. SMS while locked: bookosd saw `Messaging.Added` within 1 s, but a
+      buzz from bookosd didn't vibrate (cause not chased); **user's choice: SMS are
+      silent while locked and appear on opening ("fetch on open")**, so bookosd no longer
+      subscribes to SMS (the UI's watcher buzzes once after waking). Earpiece verified on a call. terminated calls pile up in MM again (3) and the UI watcher still
+      runs mmcli every second (+1 per call): make it event-driven next.
+  42. **Phone backend event-driven (2026-12-01).** `bookos_phone.py` no longer runs
+      `mmcli`: it listens on GTK's main loop to ModemManager D-Bus signals
+      (NameOwnerChanged, ObjectManager for `/Modem/` paths, Voice CallAdded/Deleted,
+      Call.StateChanged, Messaging Added/Deleted, PropertiesChanged) and acts with D-Bus
+      calls (CreateCall+Start, Accept, Hangup, Messaging.Delete), all `NO_AUTO_START`;
+      it only talks to MM once `NameHasOwner`. Ended calls are deleted 3 s after
+      hang-up (leftovers on discovery). Ring = buzz every 2 s while ringing-in.
+      `set_notify()`: bookos.py runs `bookosPhoneChanged()` in the page after each change,
+      so phone.js/messages.js fetch on push (1 s tick only while the call screen is
+      open; 60 s safety poll). Pure helpers `call_view`, `modem_view`, `fifo` are tested
+      (`linux/tests/test_bookos_phone.py`). **Awake idle, screen on: 15 % -> 0.7 % busy,
+      17 -> 1 forks/s, 1,291 -> 91 irq/s; stale calls 3 -> 0.** Verified by the user:
+      incoming awake + locked, outgoing, SMS awake. Largest remaining: WebKit ~1.3 %
+      (UI clock/calendar timers).
+  43. **Hardware policy + dim + call guard (2026-12-01).** Decisions (user): never start
+      unused hardware; Wi-Fi only on external power (debug); modem 2G only; dim when
+      idle; call guard. `linux/phone-hw.sh` (image build + `phone-update --live`):
+      `module_blacklist=` on the kernel cmdline (Bluetooth btqcomsmd/btqca, NFC s3fwrn5/
+      nci/nfc, bmc150 accel/magn, venus video codec; cameras never had a driver);
+      udev rule on `rt5033-charger` -> `rfkill block|unblock wlan` (+ local.d after the
+      rfkill service's restore); modem `--set-allowed-modes=2g` after enable. Mobile
+      data: `userdata/mobile.env` `APN=` -> `make phone-mobile` (NM gsm, IPv4).
+      **Measured: calendar fetch over 2G (GPRS) 886 B in 7-10 s**, fine for a 10 min
+      background poll. No proximity sensor on this kernel (only bmc150 accel/magn; a
+      Hall lid switch exists). GPU was never stuck: cur_freq is the next-run clock;
+      runtime PM has it powered 1.6 % of an idle window (probe now reports that).
+      Dim/guard: `app/assets/ui/idle.js` owns the policy: a permanent base layer
+      (60 % black, touch passes through) = normal brightness (user liked the dim
+      level); menus dim further (85 %, touch off) after 3 s; the reader stays at base,
+      never dims further; ringing never; active call blank after 3 s; a waking key is swallowed incl. its
+      Power repeat + release; a late timer = thawed from lock, re-arm) and POSTs
+      `/api/screen` -> bookos.py -> datagram `/run/bookosd.sock` ("mode in-call").
+      bookosd `Screen`: dim = touchscreen inhibited; blank = + touch keys + panel off.
+      In a call, holding Power doesn't lock (UI stays reachable). Active only where
+      bookosd answers (not Android app / QEMU). Tests: `node --test linux/tests/*.test.js`.
+      Gotcha: after `reboot`, the multiport adapter's hub lost USB networking (#15);
+      Wi-Fi (on USB power) kept SSH working.
   21. `pkill -f /usr/share/bookos/bookos.py` over SSH also matched the remote shell's
       own command line and killed the session (exit 255): anchor it, `"^python3 ..."`.
   20. `make phone-update`: push UI + bookos.py + session scripts over SSH and restart

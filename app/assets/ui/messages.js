@@ -129,6 +129,9 @@
 
   if (typeof window.bookosOnBack === "function") window.bookosOnBack(() => closeDetail());
   window.addEventListener("bookos:home", () => { closeDetail(); });
+  // Pushed, not polled: see phone.js (bookosPhoneChanged). 60 s safety net.
+  window.bookosPhoneChanged = window.bookosPhoneChanged || (() => window.dispatchEvent(new Event("bookos:phone-changed")));
+  window.addEventListener("bookos:phone-changed", poll);
   poll();
-  setInterval(poll, 3000);
+  setInterval(poll, 60000);
 })();

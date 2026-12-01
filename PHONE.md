@@ -121,9 +121,9 @@ userdata and boots `extlinux.conf` from the pmOS_boot partition.
   `make phone-sync` copies your user data (`userdata/`: contacts, Wi-Fi, books) to the phone;
   the OS image itself carries none of it. `make phone-backup` / `phone-restore` save and
   restore the phone's reading progress, settings, field guide marks and contacts.
-- Next: screen-off on the power button and idle (backlight via
-  `/sys/class/backlight`), battery % in the status row, a release build
-  without sshd (same as the QEMU gaps).
+- Lock: hold Power 0.5 s = real sleep through `bookosd` (panel off, UI frozen, touch
+  off); Power wakes. Power analysis: `make phone-power`, `make phone-drain`.
+- Next: modem into bookosd (calls/SMS while asleep), a release build without sshd.
 
 ## Recovery
 - Stuck anywhere: download mode always works (Vol Down + Home + Power).

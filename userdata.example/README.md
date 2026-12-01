@@ -11,6 +11,7 @@ cp -R userdata.example userdata && chmod 700 userdata
 | `books/*.epub` | your ebooks | `make os-books`, `make app-books`, `make phone-sync` |
 | `contacts.txt` | `Name \| number`, one per line | `make phone-sync` (phone: `/home/reader/Contacts.txt`) |
 | `wifi.env` | `WIFI_SSID=`, `WIFI_PSK=` (parsed, never executed) | `make phone-sync` (phone: NetworkManager, root-only) |
+| `mobile.env` | `APN=` of your SIM's carrier (mobile data over 2G) | `make phone-sync` (phone: NetworkManager, root-only) |
 | `device/` | per-device backups, e.g. `efs-backup/` (IMEI, radio calibration) | recovery only |
 | `backups/` | copies of the phone's user state: reading progress, settings, field guide "seen" marks, contacts | `make phone-backup` / `make phone-restore` |
 

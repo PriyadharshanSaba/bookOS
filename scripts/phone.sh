@@ -7,7 +7,7 @@
 #   scripts/phone.sh lk2nd    flash lk2nd-a500g.img to BOOT (download mode)   WRITES
 #   scripts/phone.sh build    postmarketOS + bookOS image, built in the Alpine VM (FORCE=1 rebuilds)
 #   scripts/phone.sh flash    flash the image from lk2nd fastboot               WRITES
-#   scripts/phone.sh sync     user data -> phone: contacts, Wi-Fi, books (also: books|contacts|wifi)  WRITES
+#   scripts/phone.sh sync     user data -> phone: contacts, Wi-Fi, mobile APN, books (also: books|contacts|wifi|mobile)  WRITES
 #   scripts/phone.sh backup   phone's user data (progress, seen marks, contacts) -> userdata/backups/
 #   scripts/phone.sh restore  newest backup (or BACKUP=file) -> phone                  WRITES
 #   scripts/phone.sh update   push the bookOS app to the running phone (no reflash)  WRITES
@@ -181,7 +181,7 @@ apply_bookos() {
   local stage="$PHONE_DIR/payload"
   rm -rf "$stage"; mkdir -p "$stage"
   cp -R "$PROJECT_DIR/app/assets/ui" "$stage/ui"
-  cp "$PROJECT_DIR"/linux/{bookos.py,bookos_phone.py,bookos_calendar.py,bookos-session,bookos-app,provision.sh,phone-image.sh} "$stage/"
+  cp "$PROJECT_DIR"/linux/{bookos.py,bookos_phone.py,bookos_calendar.py,bookosd.py,bookosd.initd,bookos-session,bookos-app,provision.sh,phone-image.sh,phone-hw.sh} "$stage/"
   # install leaves its chroots mounted; release them before we loop-mount the image.
   vm_ssh "$VM_PMB shutdown" </dev/null >/dev/null 2>&1
   tar -C "$stage" -czf - . | vm_ssh "rm -rf $VM_STAGE/payload && mkdir -p $VM_STAGE/payload && tar -xzf - -C $VM_STAGE/payload"
@@ -304,19 +304,25 @@ require_phone_net() {
 # Push the bookOS app (UI + Linux shell) to the running phone; no rebuild/reflash.
 cmd_update() {
   require_phone_net
-  confirm "About to replace the bookOS app on the phone (/usr/share/bookos, session scripts) and restart the reader."
-  step "Updating bookOS on the phone (UI, bookos.py, session scripts)"
+  confirm "About to replace the bookOS app on the phone (/usr/share/bookos, session scripts, bookosd service, hardware policy) and restart the reader."
+  step "Updating bookOS on the phone (UI, bookos.py, bookosd, session scripts)"
   local stage="$PHONE_DIR/update"
   rm -rf "$stage"; mkdir -p "$stage"
   cp -R "$PROJECT_DIR/app/assets/ui" "$stage/ui"
-  cp "$PROJECT_DIR"/linux/{bookos.py,bookos_phone.py,bookos_calendar.py,bookos-session,bookos-app} "$stage/"
+  cp "$PROJECT_DIR"/linux/{bookos.py,bookos_phone.py,bookos_calendar.py,bookosd.py,bookosd.initd,bookos-session,bookos-app,phone-hw.sh} "$stage/"
   # shellcheck disable=SC2016  # $t expands on the phone
   COPYFILE_DISABLE=1 tar -C "$stage" -cf - . | phone_ssh 'set -e; t=$(mktemp -d); tar -xf - -C "$t"
     sudo -n rm -rf /usr/share/bookos/ui && sudo -n cp -R "$t/ui" /usr/share/bookos/ui
     sudo -n install -m 755 "$t/bookos.py" /usr/share/bookos/bookos.py
     sudo -n install -m 644 "$t/bookos_phone.py" "$t/bookos_calendar.py" /usr/share/bookos/
     sudo -n install -m 755 "$t/bookos-session" "$t/bookos-app" /usr/local/bin/
+    sudo -n install -m 644 "$t/bookosd.py" /usr/share/bookos/bookosd.py
+    sudo -n install -m 755 "$t/bookosd.initd" /etc/init.d/bookosd
+    sudo -n rc-update add bookosd default >/dev/null 2>&1 || true
+    sudo -n install -d /usr/local/sbin && sudo -n install -m 755 "$t/phone-hw.sh" /usr/local/sbin/bookos-phone-hw
+    sudo -n /usr/local/sbin/bookos-phone-hw --live | sed "s/^/    /"
     rm -rf "$t"
+    sudo -n rc-service bookosd restart >/dev/null
     sudo -n pkill -f "^python3 /usr/share/bookos/bookos.py" || true'
   rm -rf "$stage"
   info "reader restarted (bookos-app relaunches it)"
@@ -381,6 +387,21 @@ push_wifi() {
   info "Wi-Fi: '$ssid' saved (Wi-Fi may reconnect for a few seconds)"
 }
 
+push_mobile() {
+  local f="$USERDATA_DIR/mobile.env" apn conf want have
+  apn="$(env_get "$f" APN)"
+  [ -n "$apn" ] || { info "mobile data: none ($f with APN=; see userdata.example/mobile.env)"; return 0; }
+  # 2G (phone-hw.sh): IPv4 only. Route metric: NetworkManager prefers Wi-Fi
+  # (600) over mobile (700) whenever Wi-Fi is up (on external power).
+  conf="$(printf '[connection]\nid=bookOS mobile\nuuid=6b1f3c52-5d1e-4c6e-9f43-b00c05000002\ntype=gsm\nautoconnect=true\n\n[gsm]\napn=%s\n\n[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=ignore\n' "$apn")"
+  want="$(printf '%s\n' "$conf" | shasum -a 256 | cut -d' ' -f1)"
+  have="$(phone_ssh 'sudo -n sha256sum /etc/NetworkManager/system-connections/bookos-mobile.nmconnection 2>/dev/null' | cut -d' ' -f1)" || true
+  if [ "$want" = "$have" ]; then info "mobile data: APN already up to date"; return 0; fi
+  # shellcheck disable=SC2016  # $f expands on the phone
+  printf '%s\n' "$conf" \
+    | phone_ssh 'f=/etc/NetworkManager/system-connections/bookos-mobile.nmconnection; sudo -n install -d -m 700 /etc/NetworkManager/system-connections && sudo -n tee "$f" >/dev/null && sudo -n chmod 600 "$f" && sudo -n nmcli connection reload'
+  info "mobile data: APN saved (2G; connects once the modem is registered)"
+}
 push_books() {
   local n; n="$(count_books)"
   [ "$n" != 0 ] || { info "books: none in $BOOKS_DIR"; return 0; }
@@ -394,11 +415,12 @@ cmd_sync() {
   require_phone_net
   confirm "About to copy user data to the phone: $(count_contacts) contact(s), Wi-Fi '$(wifi_ssid || true)', $(count_books) book(s)."
   step "Syncing $USERDATA_DIR -> phone"
-  push_contacts; push_wifi; push_calendar; push_books
+  push_contacts; push_wifi; push_mobile; push_calendar; push_books
 }
 cmd_books()    { ensure_userdata; require_phone_net; confirm "About to copy $(count_books) book(s) to the phone."; push_books; }
 cmd_contacts() { ensure_userdata; require_phone_net; confirm "About to copy $(count_contacts) contact(s) to the phone."; push_contacts; }
 cmd_wifi()     { ensure_userdata; require_phone_net; confirm "About to save Wi-Fi '$(wifi_ssid || true)' on the phone."; push_wifi; }
+cmd_mobile()   { ensure_userdata; require_phone_net; confirm "About to save the mobile data APN on the phone."; push_mobile; }
 
 # Google Calendar via an Apps Script web app (scripts/google-calendar.gs).
 # Writes YOUR copy with a random key into userdata/ (never shown, never in git).
@@ -469,6 +491,79 @@ cmd_ssh() {
   ssh -F "$PHONE_SSH_CFG" bookos-phone
 }
 
+# ---------- Power analysis ----------
+# Two questions, two tools:
+#   power  WHAT is using the CPU right now? linux/power-probe.sh (read-only) takes
+#          kernel counters twice, SECS apart (default 30), and reports the deltas.
+#          Works over USB (charging skews only the battery line).
+#   drain  HOW FAST does the battery go? The RT5033 gauge has no current sensor,
+#          so we can't read watts; a tiny logger on the phone records %, voltage
+#          and load every INTERVAL s (default 300) while you use it UNPLUGGED.
+#          start -> unplug, use the phone normally for hours -> plug in -> report.
+POWER_LOG_DIR="$LOG_DIR/power"
+DRAIN_CSV=bookos-drain.csv        # in the ssh user's home on the phone
+DRAIN_PID=/tmp/bookos-drain.pid
+
+cmd_power() {
+  local secs="${SECS:-30}" out
+  require_phone_net
+  mkdir -p "$POWER_LOG_DIR"
+  out="$POWER_LOG_DIR/probe-$(date +%Y%m%d-%H%M%S).txt"
+  step "Sampling the phone for ${secs}s (sitting still gives an idle baseline)"
+  phone_ssh "sh -s -- $secs" < "$PROJECT_DIR/linux/power-probe.sh" | tee "$out"
+  info "saved: ${out#"$PROJECT_DIR"/}  (compare runs: diff two files in logs/power/)"
+}
+
+cmd_drain() {
+  require_phone_net
+  case "${ACTION:-${1:-report}}" in
+    start)
+      confirm "About to start a battery logger on the phone (appends to ~user/$DRAIN_CSV every ${INTERVAL:-300}s until 'stop' or reboot)."
+      # shellcheck disable=SC2016  # expands on the phone
+      phone_ssh "INTERVAL=${INTERVAL:-300} sh -s" <<'EOF'
+p=/tmp/bookos-drain.pid
+if [ -f $p ] && kill -0 "$(cat $p)" 2>/dev/null; then echo "already running (pid $(cat $p))"; exit 0; fi
+f=$HOME/bookos-drain.csv
+[ -s "$f" ] || echo "epoch,uptime_s,capacity,voltage_uv,ocv_uv,status,load1" > "$f"
+setsid sh -c 'B=/sys/class/power_supply/rt5033-battery
+  while :; do
+    echo "$(date +%s),$(cut -d" " -f1 /proc/uptime),$(cat $B/capacity),$(cat $B/voltage_now),$(cat $B/voltage_ocv),$(cat $B/status),$(cut -d" " -f1 /proc/loadavg)" >> "$0"
+    sleep "$1"
+  done' "$f" "$INTERVAL" </dev/null >/dev/null 2>&1 &
+echo $! > $p
+echo "logger running (pid $!), writing $f"
+EOF
+      info "now UNPLUG the phone and use it normally; later: make phone-drain ACTION=report" ;;
+    stop)
+      phone_ssh "p=$DRAIN_PID; [ -f \$p ] && kill \$(cat \$p) 2>/dev/null; rm -f \$p; echo stopped" ;;
+    report)
+      mkdir -p "$POWER_LOG_DIR"
+      local csv; csv="$POWER_LOG_DIR/drain-$(date +%Y%m%d-%H%M%S).csv"
+      phone_ssh "cat \$HOME/$DRAIN_CSV" > "$csv" 2>/dev/null || die "no drain log on the phone yet (make phone-drain ACTION=start)"
+      drain_report "$csv"
+      info "saved: ${csv#"$PROJECT_DIR"/}" ;;
+    *) die "usage: $0 drain start|stop|report  (or ACTION=...)" ;;
+  esac
+}
+
+# The most recent unbroken run of Discharging samples -> %/h and mV/h.
+# uptime (not wall clock) measures the duration: NTP/clock-set jumps don't skew it.
+drain_report() {
+  awk -F, 'NR == 1 { next }
+    $6 == "Discharging" { if (!run) { u0 = $2; c0 = $3; v0 = $5; n = 0 }; run = 1; n++; u1 = $2; c1 = $3; v1 = $5; next }
+    { if (run) { U0 = u0; U1 = u1; C0 = c0; C1 = c1; V0 = v0; V1 = v1; N = n }; run = 0 }
+    END {
+      if (run) { U0 = u0; U1 = u1; C0 = c0; C1 = c1; V0 = v0; V1 = v1; N = n }
+      h = (U1 - U0) / 3600
+      if (N < 2 || h <= 0) { print "not enough unplugged samples yet (need 2+ consecutive Discharging rows)"; exit }
+      r = (C0 - C1) / h
+      printf "unplugged run: %.2f h, %d samples\n", h, N
+      printf "capacity %d%% -> %d%%  = %.2f %%/h", C0, C1, r
+      if (r > 0) printf "  (full battery would last ~%.0f h)", 100 / r
+      printf "\nocv %.3f V -> %.3f V = %.1f mV/h  (ocv: load-compensated, steadier than %%)\n", V0 / 1e6, V1 / 1e6, (V0 - V1) / 1e3 / h
+    }' "$1"
+}
+
 case "${1:-}" in
   tools) cmd_tools ;;
   pit)   cmd_pit ;;
@@ -481,8 +576,11 @@ case "${1:-}" in
   sync)     cmd_sync ;;
   contacts) cmd_contacts ;;
   wifi)     cmd_wifi ;;
+  mobile)   cmd_mobile ;;
   backup)   cmd_backup ;;
   calendar-setup) cmd_calendar_setup ;;
   restore)  cmd_restore ;;
-  *) die "usage: $0 tools|pit|lk2nd|build|flash|update|ssh | sync|books|contacts|wifi|backup|restore" ;;
+  power)    cmd_power ;;
+  drain)    shift; cmd_drain "$@" ;;
+  *) die "usage: $0 tools|pit|lk2nd|build|flash|update|ssh | sync|books|contacts|wifi|backup|restore | power|drain" ;;
 esac

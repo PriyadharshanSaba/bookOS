@@ -43,6 +43,13 @@ done
 install -m 755 "$P/bookos-session" /usr/local/bin/bookos-session
 install -m 755 "$P/bookos-app" /usr/local/bin/bookos-app
 
+if [ "$PHONE" = 1 ] && [ -f "$P/bookosd.py" ]; then
+  echo "==> bookosd: the hardware layer (lock button = panel off + UI frozen)"
+  install -m 644 "$P/bookosd.py" /usr/share/bookos/bookosd.py
+  install -m 755 "$P/bookosd.initd" /etc/init.d/bookosd
+  rc-update add bookosd default >/dev/null
+fi
+
 if [ "$PHONE" = 1 ]; then
   echo "==> fixed device settings in /etc/bookos (native panel mode, no screen file)"
   install -d /etc/bookos
@@ -165,16 +172,11 @@ polkit.addRule(function(action, subject) {
 });
 EOF
   addgroup reader audio 2>/dev/null || true
-  # ModemManager leaves a modem disabled (radio off) until asked; no incoming
-  # calls or SMS without this. Background: don't hold up the default runlevel.
-  cat > /etc/local.d/bookos-modem.start <<'EOF'
-#!/bin/sh
-(
-  for _ in $(seq 60); do mmcli -L 2>/dev/null | grep -q Modem/ && break; sleep 2; done
-  mmcli -m any -e >/var/log/bookos-modem.txt 2>&1
-) </dev/null >/dev/null 2>&1 &
-EOF
-  chmod 755 /etc/local.d/bookos-modem.start
+
+  # Unused hardware off, Wi-Fi only on external power, modem 2G + enabled at boot.
+  # Also run live by `make phone-update` (phone-hw.sh --live).
+  install -d /usr/local/sbin && install -m 755 "$P/phone-hw.sh" /usr/local/sbin/bookos-phone-hw
+  /usr/local/sbin/bookos-phone-hw
 
   echo "==> no keyring per login (gnome-keyring-pam leaked one daemon per SSH/sudo session)"
   # gnome-keyring itself is required by webkit2gtk; only its PAM module goes.

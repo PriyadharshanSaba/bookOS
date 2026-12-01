@@ -90,11 +90,13 @@
 
   // ---------- Power: short = select, hold = lock ----------
   let held = false, timer = 0, consumed = false;
-  window.bookosPowerDown = () => {
+  // hw = true: bookosd (hardware layer) owns the lock. It turns the panel off and
+  // freezes this UI at the same 0.5 s; here a long press only means "not select".
+  window.bookosPowerDown = (hw) => {
     if (held) return;                 // key repeat while holding
     held = true; consumed = false;
     if (locked()) { window.bookosPower(); consumed = true; return; }   // wake
-    timer = setTimeout(() => { timer = 0; consumed = true; clear(); window.bookosPower(); }, LONG_PRESS_MS);
+    timer = setTimeout(() => { timer = 0; consumed = true; clear(); if (!hw) window.bookosPower(); }, LONG_PRESS_MS);
   };
   window.bookosPowerUp = () => {
     held = false;

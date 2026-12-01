@@ -617,25 +617,27 @@
       $("#greeting-title").textContent = greeting();
     }
   }
-  // Battery: shown only when low. Appears below 15 %, disappears again only
-  // above 17 % (no flicker at the edge). The % is the fuel gauge's own estimate
-  // (Linux: RT5033 via GET /api/battery; Android/Chrome: navigator.getBattery).
+  // Battery: shown while plugged in (% + bolt) and when low (outline symbol + %;
+  // appears below 15 %, disappears again only above 17 %: no flicker at the
+  // edge). The % is the fuel gauge's own estimate (Linux: RT5033 via
+  // GET /api/battery; Android/Chrome: navigator.getBattery).
   const BATT_SVG = '<svg class="batt-icon" viewBox="0 0 24 12" aria-hidden="true">' +
     '<rect x=".75" y=".75" width="19.5" height="10.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/>' +
     '<rect x="21" y="3.5" width="2.25" height="5" rx="1" fill="currentColor"/>' +
     '<rect x="2.5" y="2.5" width="3" height="7" rx=".8" fill="currentColor"/></svg>';
   let battLow = false;
-  function paintBattery(pct, charging) {
+  function paintBattery(pct, plugged) {
     if (typeof pct !== "number") return;
     battLow = battLow ? pct <= 17 : pct < 15;
-    const html = battLow ? `${BATT_SVG}<span>${pct}%${charging ? " ⚡" : ""}</span>` : "";
+    const html = plugged ? `<span>${pct}% ⚡</span>`
+      : battLow ? `${BATT_SVG}<span>${pct}%</span>` : "";
     for (const el of document.querySelectorAll("[data-battery]")) el.innerHTML = html;
   }
   async function battery() {
     try {
       if (navigator.getBattery) {
         const b = await navigator.getBattery();
-        const p = () => paintBattery(Math.round(b.level * 100), b.charging);
+        const p = () => paintBattery(Math.round(b.level * 100), b.charging);   // charging = plugged here
         p(); b.onlevelchange = b.onchargingchange = p;
         return;
       }
@@ -643,9 +645,12 @@
     const poll = async () => {
       try {
         const r = await fetch(`${ORIGIN}/api/battery`, { cache: "no-store" });
-        if (r.ok) { const j = await r.json(); paintBattery(j.pct, j.charging); }
+        if (r.ok) { const j = await r.json(); paintBattery(j.pct, j.plugged ?? j.charging); }
       } catch { /* no battery info: show nothing */ }
     };
+    // Plug / unplug arrives at once (bookos.py pushes kernel uevents); the
+    // 60 s poll only moves the % along.
+    window.bookosBattery = poll;
     poll(); setInterval(poll, 60000);
   }
 

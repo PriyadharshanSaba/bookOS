@@ -4,7 +4,7 @@
 S := scripts
 SSH_CFG := cache/ssh/config
 
-.PHONY: help all setup avd up rootfs deploy provision shell ssh-up ssh status stop down clean nuke os-build os-run os-books os-update os-ssh os-down app app-books app-kiosk vm-setup vm-up vm-ssh vm-desktop vm-down phone-tools phone-pit phone-lk2nd phone-build phone-flash phone-books phone-update phone-contacts phone-ssh phone-sync phone-wifi phone-backup phone-restore check-private hooks calendar-setup fieldguide-data
+.PHONY: help all setup avd up rootfs deploy provision shell ssh-up ssh status stop down clean nuke os-build os-run os-books os-update os-ssh os-down app app-books app-kiosk vm-setup vm-up vm-ssh vm-desktop vm-down phone-tools phone-pit phone-lk2nd phone-build phone-flash phone-books phone-update phone-contacts phone-ssh phone-power phone-drain phone-sync phone-wifi phone-mobile phone-backup phone-restore check-private hooks calendar-setup fieldguide-data
 
 help: ## Show this help
 	@awk 'BEGIN{FS=":.*## "} /^[a-z0-9-]+:.*## /{printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -101,6 +101,9 @@ phone-sync: ## Phone: copy user data (contacts, Wi-Fi, books) to the phone (asks
 phone-wifi: ## Phone: save userdata/wifi.env on the phone (asks first)
 	@bash $(S)/phone.sh wifi
 
+phone-mobile: ## Phone: save userdata/mobile.env (APN, 2G data) on the phone (asks first)
+	@bash $(S)/phone.sh mobile
+
 phone-backup: ## Phone: copy the phone's user state (progress, seen marks, contacts) to userdata/backups
 	@bash $(S)/phone.sh backup
 
@@ -118,6 +121,12 @@ hooks: ## Install the pre-commit hook that runs check-private
 
 phone-ssh: ## Phone: developer shell (ssh user@172.16.42.1)
 	@bash $(S)/phone.sh ssh
+
+phone-power: ## Phone: what is using the CPU now (SECS=30 window; read-only; saved to logs/power)
+	@bash $(S)/phone.sh power
+
+phone-drain: ## Phone: battery drain logger (ACTION=start|stop|report; run unplugged)
+	@bash $(S)/phone.sh drain
 
 # --- bookOS feature modules (app/assets/ui) ---
 fieldguide-data: ## Field guide: rebuild animals.json from Wikipedia/Wikidata (Mac, network)

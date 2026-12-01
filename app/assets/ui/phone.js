@@ -34,6 +34,13 @@
   const post = (action, body) => fetch(API + action, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json()).catch(() => ({ ok: false }));
   const nameFor = (num) => { const c = contacts.find((x) => x.number.replace(/^\+91/, "") === String(num).replace(/^\+91/, "")); return c ? c.name : ""; };
   const liveCall = () => status.calls.find((c) => c.state !== "terminated") || null;
+  // For idle.js: "ringing" (incoming, never dim) / "active" (dialing, talking:
+  // the phone may be at an ear, so the call guard blanks it) / "none".
+  window.bookosCallState = () => {
+    const c = liveCall();
+    if (!c) return "none";
+    return c.state === "ringing-in" && c.direction === "incoming" ? "ringing" : "active";
+  };
 
   function layer(cls) {
     const s = el("section", "ph " + cls);
@@ -206,6 +213,17 @@
   }
   window.addEventListener("bookos:home", () => { closePad(); closeAll(); closeList(); });   // a call screen stays
   window.addEventListener("bookos:home-shown", homeRow);
-  loadContacts().then(poll);     // names for incoming calls, even before the list is opened
-  setInterval(poll, 1000);
+  // No polling: bookos.py calls bookosPhoneChanged() after every modem change
+  // (bookos_phone.py listens to ModemManager's D-Bus signals). A 1 s tick runs
+  // only while the call screen is open (call timer, "Call ended"); a 60 s poll
+  // is a safety net.
+  window.bookosPhoneChanged = window.bookosPhoneChanged || (() => window.dispatchEvent(new Event("bookos:phone-changed")));
+  let tick = 0;
+  const pollAndTick = () => poll().then(() => {
+    if (callUI && !tick) tick = setInterval(pollAndTick, 1000);
+    else if (!callUI && tick) { clearInterval(tick); tick = 0; }
+  });
+  window.addEventListener("bookos:phone-changed", pollAndTick);
+  loadContacts().then(pollAndTick);     // names for incoming calls, even before the list is opened
+  setInterval(pollAndTick, 60000);
 })();

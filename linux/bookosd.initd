@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+# bookosd: the bookOS hardware layer (lock button, panel, UI freeze). See bookosd.py.
+description="bookOS hardware layer"
+command=/usr/bin/python3
+command_args="/usr/share/bookos/bookosd.py"
+command_background=true
+pidfile=/run/bookosd.pid
+output_log=/var/log/bookosd.log
+error_log=/var/log/bookosd.log
+
+depend() {
+	need localmount
+	after udev
+}
