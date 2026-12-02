@@ -156,3 +156,95 @@ class ScreenTest(unittest.TestCase):
         self.s.after_wake()
         self.assertEqual(self.s.mode, "awake")
         self.assertEqual(self.s.request("awake", locked=False), [])
+
+
+# ---------- bookOS Notes (spec AC1, AC2): Home-hold voice capture ----------
+class CaptureTest(unittest.TestCase):
+    """AC1: hold Home >= 0.5 s records; release stops; 50 s warns; 60 s splits;
+    a clip released < 1.0 s after it started is discarded."""
+
+    def setUp(self):
+        import bookosd
+        self.c = bookosd.Capture(hold=0.5, warn=50.0, cap=60.0, min_clip=1.0)
+
+    def test_tap_does_nothing(self):
+        # A short Home press is navigation: the UI's job, not a recording.
+        self.assertEqual(self.c.key(PRESS, 10.0), [])
+        self.assertEqual(self.c.key(RELEASE, 10.3), [])
+        self.assertEqual(self.c.tick(11.0), [])
+        self.assertIsNone(self.c.deadline())
+
+    def test_hold_starts_recording_with_buzz(self):
+        self.c.key(PRESS, 10.0)
+        self.assertEqual(self.c.deadline(), 10.5)
+        self.assertEqual(self.c.tick(10.4), [])
+        self.assertEqual(self.c.tick(10.5), ["start", "buzz"])
+        self.assertTrue(self.c.recording)
+
+    def test_release_stops(self):
+        self.c.key(PRESS, 10.0)
+        self.c.tick(10.5)
+        self.assertEqual(self.c.key(RELEASE, 14.0), ["stop"])
+        self.assertFalse(self.c.recording)
+        self.assertIsNone(self.c.deadline())
+
+    def test_very_short_clip_is_discarded(self):
+        # Pocket press: held just past 0.5 s, recorded < 1 s of audio.
+        self.c.key(PRESS, 10.0)
+        self.c.tick(10.5)
+        self.assertEqual(self.c.key(RELEASE, 11.2), ["discard"])
+        self.assertFalse(self.c.recording)
+
+    def test_autorepeat_is_ignored(self):
+        self.c.key(PRESS, 10.0)
+        self.assertEqual(self.c.key(REPEAT, 10.2), [])
+        self.assertEqual(self.c.tick(10.5), ["start", "buzz"])
+        self.assertEqual(self.c.key(REPEAT, 12.0), [])
+        self.assertTrue(self.c.recording)
+
+    def test_warns_at_50_seconds(self):
+        self.c.key(PRESS, 10.0)
+        self.c.tick(10.5)                                  # recording starts at 10.5
+        self.assertEqual(self.c.deadline(), 60.5)
+        self.assertEqual(self.c.tick(60.5), ["warn"])
+        self.assertEqual(self.c.tick(61.0), [])           # only once
+
+    def test_cap_at_60_seconds_starts_a_linked_clip(self):
+        self.c.key(PRESS, 10.0)
+        self.c.tick(10.5)
+        self.c.tick(60.5)
+        self.assertEqual(self.c.deadline(), 70.5)
+        self.assertEqual(self.c.tick(70.5), ["stop", "start-linked"])
+        self.assertTrue(self.c.recording)
+        self.assertEqual(self.c.deadline(), 120.5)        # the new clip warns at its own 50 s
+        self.assertEqual(self.c.key(RELEASE, 80.0), ["stop"])
+
+    def test_release_without_press_is_ignored(self):
+        self.assertEqual(self.c.key(RELEASE, 10.0), [])
+
+
+class SleepGrabTest(unittest.TestCase):
+    """AC2: asleep, 'GPIO Buttons' (Home + Volume Up) is grabbed, not inhibited,
+    so Home-hold capture works with the panel off; touch, touch keys and
+    pm8941_resin stay inhibited."""
+
+    def test_gpio_buttons_grabbed_not_inhibited_while_asleep(self):
+        from unittest import mock
+        import bookosd
+        calls = []
+        with mock.patch.object(bookosd, "inhibit", lambda on, names=bookosd.INHIBIT: calls.append(("inhibit", on, tuple(names)))), \
+                mock.patch.object(bookosd, "freeze", lambda on: None), \
+                mock.patch.object(bookosd, "display", lambda on: None), \
+                mock.patch.object(bookosd.fcntl, "ioctl", lambda fd, req, arg: calls.append(("ioctl", fd, req, arg))):
+            hw = bookosd.Hardware(power_fd=3, buttons_fd=7)
+            hw.do("sleep")
+            inhibited = [c for c in calls if c[0] == "inhibit" and c[1]]
+            self.assertTrue(inhibited)
+            for _, _, names in inhibited:
+                self.assertNotIn("GPIO Buttons", names)
+                for still in ("pm8941_resin", bookosd.TOUCH, bookosd.TOUCH_KEYS):
+                    self.assertIn(still, names)
+            self.assertIn(("ioctl", 7, bookosd.EVIOCGRAB, 1), calls)
+            calls.clear()
+            hw.do("wake")
+            self.assertIn(("ioctl", 7, bookosd.EVIOCGRAB, 0), calls)

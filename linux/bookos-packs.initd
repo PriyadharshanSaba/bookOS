@@ -1,0 +1,24 @@
+#!/sbin/openrc-run
+# bookos-packs: builds Recap / Who's who packs for books in ~/Books. See bookpack_worker.py.
+# Runs as the reader (it owns ~/.local/share/bookos/packs) at the lowest CPU
+# priority, outside the UI cgroup: a build never slows a page turn.
+description="bookOS book packs (Recap, Who's who)"
+command=/usr/bin/python3
+command_args="/usr/share/bookos/bookpack_worker.py"
+command_user="reader:reader"
+command_background=true
+pidfile=/run/bookos-packs.pid
+output_log=/var/log/bookos-packs.log
+error_log=/var/log/bookos-packs.log
+# Not SSD_NICELEVEL=19: start-stop-daemon reads that only from its environment,
+# and as a plain assignment here it left the worker at nice 0 (measured on the A5).
+start_stop_daemon_args="--nicelevel 19"
+export HOME=/home/reader
+
+depend() {
+	need localmount
+}
+
+start_pre() {
+	checkpath -f -o reader:reader -m 0640 /var/log/bookos-packs.log
+}

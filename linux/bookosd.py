@@ -45,6 +45,7 @@ import sys
 import time
 
 KEY_POWER = 116
+KEY_HOMEPAGE = 172                              # Home (on "GPIO Buttons"): hold = voice note
 EV_KEY = 1
 EVIOCGRAB = 0x40044590
 EVENT = struct.Struct("llHHi")                  # struct input_event (64-bit: timeval = 2 longs)
@@ -54,6 +55,11 @@ POWER_KEY = "pm8941_pwrkey"
 TOUCH = "MELFAS MMS345 Touchscreen"
 TOUCH_KEYS = "tm2-touchkey"                     # capacitive Menu / Back
 INHIBIT = ("pm8941_resin", "GPIO Buttons", TOUCH, TOUCH_KEYS)
+# bookOS Notes: asleep, Home (on "GPIO Buttons", with Volume Up) must still reach
+# bookosd for pocket capture, so that device is grabbed (only bookosd reads it,
+# nothing queues for the frozen UI) instead of inhibited.
+BUTTONS = "GPIO Buttons"
+SLEEP_INHIBIT = tuple(n for n in INHIBIT if n != BUTTONS)
 UI_ROOT = "/usr/local/bin/bookos-app"           # its whole process tree is "the UI"
 UI_CGROUP = "/sys/fs/cgroup/bookos-ui"
 UI_USER = "reader"
@@ -127,6 +133,61 @@ class Lock:
             self.asleep = True
             return ["sleep"]
         return []
+
+
+class Capture:
+    """bookOS Notes: Home held -> record a voice note. Feed it Home key events and
+    time; it answers with actions, like Lock.
+
+    Actions: "start" + "buzz" (held `hold` s), "stop" (released), "discard"
+    (released < `min_clip` s after the recording started: a pocket press),
+    "warn" (`warn` s into a clip), "stop" + "start-linked" (`cap` s: the clip is
+    closed and a new one, linked to it, continues while Home stays held).
+    A tap (released before `hold`) returns nothing: it is the UI's Home.
+    """
+
+    def __init__(self, hold=0.5, warn=50.0, cap=60.0, min_clip=1.0):
+        self.hold, self.warn, self.cap, self.min_clip = hold, warn, cap, min_clip
+        self.down = False
+        self.down_at = 0.0
+        self.recording = False
+        self.started = 0.0
+        self.warned = False
+
+    def deadline(self):
+        if self.recording:
+            return self.started + (self.cap if self.warned else self.warn)
+        if self.down:
+            return self.down_at + self.hold
+        return None
+
+    def key(self, value, now):
+        if value == 2:              # autorepeat: the hold continues
+            return []
+        if value == 1:
+            if not self.down:
+                self.down, self.down_at = True, now
+            return []
+        if not self.down:           # release we never saw pressed
+            return []
+        self.down = False
+        if not self.recording:
+            return []
+        self.recording = False
+        return ["discard"] if now - self.started < self.min_clip else ["stop"]
+
+    def tick(self, now):
+        d = self.deadline()
+        if d is None or now < d:
+            return []
+        if not self.recording:
+            self.recording, self.started, self.warned = True, now, False
+            return ["start", "buzz"]
+        if not self.warned:
+            self.warned = True
+            return ["warn"]
+        self.started, self.warned = now, False
+        return ["stop", "start-linked"]
 
 
 class Screen:
@@ -265,18 +326,29 @@ def display(on):
 
 
 class Hardware:
-    def __init__(self, power_fd):
+    def __init__(self, power_fd, buttons_fd=None):
         self.fd = power_fd
+        self.buttons_fd = buttons_fd
+
+    def grab_buttons(self, on):
+        if self.buttons_fd is None:
+            return
+        try:
+            fcntl.ioctl(self.buttons_fd, EVIOCGRAB, 1 if on else 0)
+        except OSError as e:
+            log(f"buttons {'grab' if on else 'ungrab'}: {e}")
 
     def do(self, action):
         t = time.monotonic()
         if action == "sleep":
-            inhibit(True)
+            inhibit(True, SLEEP_INHIBIT)
+            self.grab_buttons(True)
             freeze(True)
             display(False)
         elif action == "wake":
             display(True)
             freeze(False)
+            self.grab_buttons(False)
             inhibit(False)
         elif action in ("touch-off", "touch-on"):
             inhibit(action == "touch-off", (TOUCH,))
@@ -297,6 +369,100 @@ class Hardware:
         freeze(False)
         inhibit(False)
         display(True)
+
+
+# ---------- bookOS Notes: recording (Capture's actions -> mic, files, vibrator) ----------
+NOTES_INBOX = "/var/lib/bookos/notes/inbox"     # read by the bookos-notes worker (user reader)
+NOTES_WAKE = "/var/lib/bookos/notes/worker.sock"
+CARD = "samsung-a2015"                          # ALSA card; UCM verb HiFi, device Mic1 = primary mic
+CAPTURE_PCM = "plughw:samsunga2015,1"           # UCM's CapturePCM/Mic1 (hw:<card>,1), resampled by plug
+VIBRATOR = "pwm-vibrator"
+EV_FF, FF_RUMBLE = 0x15, 0x50
+EVIOCSFF = 0x40304580                           # _IOW('E', 0x80, struct ff_effect), 48 bytes on 64-bit
+
+
+class Buzzer:
+    """Force-feedback rumble: confirms a recording started (no screen needed)."""
+
+    def __init__(self):
+        self.fd = None
+        self.eid = -1
+
+    def buzz(self, ms):
+        try:
+            if self.fd is None:
+                path = input_devices().get(VIBRATOR, (None, None))[1]
+                if not path:
+                    return
+                self.fd = os.open(path, os.O_RDWR)
+            eff = bytearray(48)
+            struct.pack_into("<HhHHHHH", eff, 0, FF_RUMBLE, self.eid, 0, 0, 0, ms, 0)
+            struct.pack_into("<HH", eff, 16, 0xC000, 0x8000)
+            fcntl.ioctl(self.fd, EVIOCSFF, eff)
+            self.eid = struct.unpack_from("<h", eff, 2)[0]
+            os.write(self.fd, EVENT.pack(0, 0, EV_FF, self.eid, 1))
+        except OSError as e:
+            log(f"buzz: {e}")
+
+
+class Recorder:
+    """One arecord at a time into NOTES_INBOX/<epoch>.wav.part; renamed to .wav when
+    done (the worker ignores .part), then the worker is poked."""
+
+    def __init__(self):
+        self.proc = None
+        self.path = None
+
+    def _ucm(self, *args):
+        subprocess.run(["alsaucm", "-c", CARD, "set", "_verb", "HiFi"] + list(args),
+                       capture_output=True, timeout=10)
+
+    def start(self):
+        if self.proc:
+            self.stop()
+        os.makedirs(NOTES_INBOX, exist_ok=True)
+        self.path = os.path.join(NOTES_INBOX, "%d.wav.part" % time.time())
+        self._ucm("set", "_enadev", "Mic1")
+        self.proc = subprocess.Popen(["arecord", "-q", "-D", CAPTURE_PCM, "-f", "S16_LE", "-r", "16000",
+                                      "-c", "1", "-t", "wav", self.path],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def _end(self):
+        if not self.proc:
+            return None
+        self.proc.send_signal(signal.SIGINT)    # arecord finishes the WAV header on SIGINT
+        try:
+            self.proc.wait(3)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+        self.proc = None
+        self._ucm("set", "_disdev", "Mic1")
+        path, self.path = self.path, None
+        return path
+
+    def stop(self):
+        path = self._end()
+        if not path or not os.path.exists(path):
+            return
+        wav = path[:-len(".part")]
+        os.rename(path, wav)
+        os.chmod(wav, 0o644)
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            s.sendto(b"new", NOTES_WAKE)
+            s.close()
+        except OSError:
+            pass                                # worker down: it rescans the inbox when it starts
+        log(f"note clip {os.path.basename(wav)}")
+
+    def discard(self):
+        path = self._end()
+        if path:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        log("note clip discarded (too short)")
 
 
 # ---------- modem: ModemManager signals (listen, never poll) ----------
@@ -336,31 +502,60 @@ def main():
         log(f"no {POWER_KEY} input device; nothing to do")
         return 1
     fd = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
-    hw = Hardware(fd)
+    bdev = input_devices().get(BUTTONS, (None, None))[1]
+    bfd = os.open(bdev, os.O_RDONLY | os.O_NONBLOCK) if bdev else None
+    hw = Hardware(fd, bfd)
     lock = Lock()
+    capture = Capture()
+    recorder, buzzer = Recorder(), Buzzer()
     screen = Screen()
     hw.awake()
     loop = GLib.MainLoop()
     timer = [0]                                  # long-press timeout source id (0 = none)
 
+    notes = {"start": recorder.start, "start-linked": recorder.start, "stop": recorder.stop,
+             "discard": recorder.discard, "buzz": lambda: buzzer.buzz(120), "warn": lambda: buzzer.buzz(400)}
+
     def run(actions):
         for a in actions:
+            if a in notes:
+                notes[a]()
+                continue
             hw.do(a)
             if a == "wake":
                 screen.after_wake()
-        # (Re)arm the long-press timer only while Power is held: otherwise no timers at all.
+        # (Re)arm the timer only while Power or Home is held (or a clip records): otherwise none.
         if timer[0]:
             GLib.source_remove(timer[0])
             timer[0] = 0
-        d = lock.deadline()
+        ds = [x for x in (lock.deadline(), capture.deadline()) if x is not None]
+        d = min(ds) if ds else None
         if d is not None:
             ms = max(0, int((d - time.monotonic()) * 1000) + 1)
             timer[0] = GLib.timeout_add(ms, on_tick)
 
     def on_tick():
         timer[0] = 0
-        run(lock.tick(time.monotonic()))
+        now = time.monotonic()
+        run(lock.tick(now) + capture.tick(now))
         return False
+
+    bbuf = [b""]
+
+    def on_buttons(_fd, _cond):
+        """Home from "GPIO Buttons": read alongside the UI while awake, grabbed while asleep."""
+        try:
+            bbuf[0] += os.read(bfd, EVENT.size * 16)
+        except BlockingIOError:
+            return True
+        actions = []
+        while len(bbuf[0]) >= EVENT.size:
+            _, _, typ, code, value = EVENT.unpack_from(bbuf[0])
+            bbuf[0] = bbuf[0][EVENT.size:]
+            if typ == EV_KEY and code == KEY_HOMEPAGE:
+                actions += capture.key(value, time.monotonic())
+        run(actions)
+        return True
 
     buf = [b""]
 
@@ -436,9 +631,11 @@ def main():
     add_signal(GLib.PRIORITY_HIGH, signal.SIGINT, stop)
     GLib.io_add_watch(fd, GLib.PRIORITY_DEFAULT, GLib.IO_IN, on_key)
     GLib.io_add_watch(sock.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN, on_request)
+    if bfd is not None:
+        GLib.io_add_watch(bfd, GLib.PRIORITY_DEFAULT, GLib.IO_IN, on_buttons)
     with open(MARKER, "w") as fh:
         fh.write(str(os.getpid()))
-    log(f"bookosd up: lock on {dev} (hold Power {lock.long_press} s); modem: incoming calls wake; screen requests on {SOCK}")
+    log(f"bookosd up: lock on {dev} (hold Power {lock.long_press} s); notes: hold Home {capture.hold} s on {bdev}; modem: incoming calls wake; screen requests on {SOCK}")
     loop.run()
     return 0
 

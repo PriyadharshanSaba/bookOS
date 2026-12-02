@@ -80,6 +80,17 @@
   window.bookosPage = (dir) => (dir > 0 ? next() : prev());
   window.bookosToggleToolbar = () => toggleToolbar();
   window.bookosMenu = () => { if (!asleep() && state.view === "reader") toggleToolbar(); };
+  // For recap.js (Recap, Who's who): where the reader is. Chapters by their path
+  // inside the EPUB; readTo = how far into this chapter has been on screen.
+  window.bookosReaderPos = () => {
+    const b = state.book;
+    if (state.view !== "reader" || !b) return null;
+    return {
+      book: b.id, href: pathOf(b.spine[state.spine], b.id),
+      spine: b.spine.map((u) => pathOf(u, b.id)),
+      readTo: Math.min(1, (state.page + 1) / state.pages),
+    };
+  };
 
   // ---------- state ----------
   const state = {

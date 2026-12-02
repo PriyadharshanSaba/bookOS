@@ -16,7 +16,11 @@ same web UI (app/assets/ui) runs unchanged:
   /api/calendar        Google Calendar events (optional module bookos_calendar.py);
                        POST /api/calendar/refresh fetches now
   /api/screen          POST {"mode": awake|dim|blank, "call"}: idle.js -> bookosd
+  /api/notes           GET ?view=today|todo|expense|person|idea|unsorted; POST /api/notes/<id>
+                       {done} or {type} (optional module notes_store.py; bookOS Notes)
                        (touch / panel power; see app/assets/ui/idle.js)
+  /api/pack/{id}       the book's Recap / Who's who pack (optional module bookpack.py):
+                       the Mac's pack if present, else the phone's; 404 "not ready"
   /api/diag            plain-text device diagnostics (Linux only; the UI shows
                        it on a long-press of the status bar)
 
@@ -31,6 +35,7 @@ import posixpath
 import socket
 import sys
 import threading
+import time
 import urllib.parse
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -43,6 +48,32 @@ try:                         # optional feature module (Google Calendar via Apps
     import bookos_calendar as CALENDAR
 except ImportError:
     CALENDAR = None
+try:                         # optional feature module: bookOS Notes (worker fills the db)
+    import notes_store
+    NOTES_DB = os.path.expanduser("~/.local/share/bookos/notes.db")
+except ImportError:
+    notes_store = None
+_notes = []                  # the Store, opened on first use
+
+
+def notes_api(method, path, query, body):
+    if not notes_store:
+        return 404, {"error": "notes not installed"}
+    if not _notes:
+        _notes.append(notes_store.Store(NOTES_DB))
+    return notes_store.api(_notes[0], method, path, query, body)
+
+
+try:                         # optional feature module: Recap + Who's who (book packs)
+    import bookpack
+    PACKS = os.path.expanduser("~/.local/share/bookos/packs")
+except ImportError:
+    bookpack = None
+
+try:                         # Home on release (bookOS Notes); without it Home acts on press
+    from bookos_keys import HomeTap
+except ImportError:
+    HomeTap = None
 
 import gi
 
@@ -103,6 +134,16 @@ class Library:
                 out.append({"id": bid, "file": n, "size": st.st_size, "mtime": int(st.st_mtime * 1000)})
         return out
 
+    def name(self, bid):
+        """The book's file name, or None."""
+        with self.lock:
+            known = bid in self.paths
+        if not known:
+            self.list()
+        with self.lock:
+            p = self.paths.get(bid)
+        return os.path.basename(p) if p else None
+
     def zip(self, bid):
         with self.lock:
             known = bid in self.paths
@@ -142,6 +183,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(404, b"not found")
                 with open(f, "rb") as fh:
                     return self.send(200, fh.read(), mime_of(f))
+            if path == "/api/notes":
+                st, obj = notes_api("GET", path, urllib.parse.urlsplit(self.path).query, {})
+                return self.send(st, json.dumps(obj).encode(), "application/json")
             if path == "/api/books":
                 return self.send(200, json.dumps(LIB.list()).encode(), "application/json")
             if path == "/api/phone/status":
@@ -161,6 +205,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, json.dumps(b).encode(), "application/json")
             if path == "/api/diag":
                 return self.send(200, diagnostics().encode())
+            if path.startswith("/api/pack/"):
+                name = LIB.name(path[len("/api/pack/"):])
+                pack = bookpack.pack_for(BOOKS, PACKS, name) if (bookpack and name) else None
+                if pack is None:
+                    return self.send(404, json.dumps({"error": "not ready"}).encode(), "application/json")
+                return self.send(200, json.dumps(pack, ensure_ascii=False).encode(), "application/json")
             if path.startswith("/api/entries/"):
                 z = LIB.zip(path[len("/api/entries/"):])
                 if z is None:
@@ -309,6 +359,9 @@ def _do_post(self):
         return self.send(400, b"bad request")
     if path == "/api/screen":
         return self.send(200, json.dumps(screen_request(body)).encode(), "application/json")
+    if path.startswith("/api/notes/"):
+        st, obj = notes_api("POST", path, "", body)
+        return self.send(st, json.dumps(obj).encode(), "application/json")
     if path == "/api/calendar/refresh" and CALENDAR:
         return self.send(200, json.dumps(CALENDAR.refresh()).encode(), "application/json")
     if not PHONE or not path.startswith("/api/phone/"):
@@ -422,10 +475,17 @@ def main():
         else:
             view.run_javascript(script, None, None, None)
 
+    # Home acts on release and only for a tap: a hold records a voice note
+    # (bookosd), and the UI stays where it is (bookOS Notes).
+    home = HomeTap() if HomeTap else None
+
     def on_key(_win, event):
         js = keymap.get(event.keyval)
         if js is None:
             return False
+        if home and event.keyval == Gdk.KEY_HomePage:
+            home.press(time.monotonic())
+            return True
         kind = "key"
         if event.keyval == Gdk.KEY_PowerOff:
             # bookosd (the hardware layer) running = it owns the lock (panel off +
@@ -436,6 +496,10 @@ def main():
         return True
 
     def on_key_release(_win, event):
+        if home and event.keyval == Gdk.KEY_HomePage:
+            if home.release(time.monotonic()):
+                run_key("key", keymap[Gdk.KEY_HomePage])
+            return True
         js = release_map.get(event.keyval)
         if js is None:
             return event.keyval in keymap

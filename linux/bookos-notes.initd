@@ -1,0 +1,26 @@
+#!/sbin/openrc-run
+# bookos-notes: the bookOS Notes worker (inbox WAVs -> filed notes). See notes_worker.py.
+# Runs as the reader (it owns ~/.local/share/bookos/notes.db) at low CPU priority,
+# outside the UI cgroup: bookosd freezes the UI on lock, not this.
+description="bookOS Notes worker"
+command=/usr/bin/python3
+command_args="/usr/share/bookos/notes_worker.py"
+command_user="reader:reader"
+command_background=true
+pidfile=/run/bookos-notes.pid
+output_log=/var/log/bookos-notes.log
+error_log=/var/log/bookos-notes.log
+SSD_NICELEVEL=10
+export HOME=/home/reader
+
+depend() {
+	need localmount
+	after bookosd
+}
+
+start_pre() {
+	# bookosd (root) writes clips here; the reader reads and deletes them.
+	checkpath -d -m 0755 /var/lib/bookos           # checkpath makes no parent directories
+	checkpath -d -o reader:reader -m 0750 /var/lib/bookos/notes /var/lib/bookos/notes/inbox
+	checkpath -f -o reader:reader -m 0640 /var/log/bookos-notes.log
+}

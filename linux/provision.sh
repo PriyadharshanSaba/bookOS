@@ -37,7 +37,7 @@ rm -rf /usr/share/bookos
 install -d /usr/share/bookos
 cp -R "$P/ui" /usr/share/bookos/ui
 install -m 755 "$P/bookos.py" /usr/share/bookos/bookos.py
-for m in bookos_phone.py bookos_calendar.py; do
+for m in bookos_phone.py bookos_calendar.py bookos_keys.py; do
   [ -f "$P/$m" ] && install -m 644 "$P/$m" "/usr/share/bookos/$m"
 done
 install -m 755 "$P/bookos-session" /usr/local/bin/bookos-session
@@ -48,6 +48,30 @@ if [ "$PHONE" = 1 ] && [ -f "$P/bookosd.py" ]; then
   install -m 644 "$P/bookosd.py" /usr/share/bookos/bookosd.py
   install -m 755 "$P/bookosd.initd" /etc/init.d/bookosd
   rc-update add bookosd default >/dev/null
+fi
+
+if [ "$PHONE" = 1 ] && [ -f "$P/notes_worker.py" ]; then
+  echo "==> bookOS Notes: worker service + offline models (whisper.cpp, Silero VAD, bge-small)"
+  # Engines come from extra_packages (scripts/phone.sh); nothing is downloaded at runtime.
+  for m in notes_worker.py notes_store.py notes_sort.py notes_extract.py; do
+    install -m 644 "$P/$m" "/usr/share/bookos/$m"
+  done
+  install -d /usr/share/bookos/models
+  for m in ggml-base.en-q5_1.bin ggml-silero-v6.2.0.bin bge-small-en-v1.5-q8_0.gguf; do
+    install -m 644 "$P/models/$m" "/usr/share/bookos/models/$m"
+  done
+  install -m 755 "$P/bookos-notes.initd" /etc/init.d/bookos-notes
+  rc-update add bookos-notes default >/dev/null
+  # Notes older than the image can't have the right time (AC13: clock flag).
+  install -d /etc/bookos && date +%s > /etc/bookos/build-time
+fi
+
+if [ "$PHONE" = 1 ] && [ -f "$P/bookpack_worker.py" ]; then
+  echo "==> Recap + Who's who: book pack worker (quoted-only packs for books without a Mac pack)"
+  install -m 644 "$P/bookpack.py" /usr/share/bookos/bookpack.py
+  install -m 644 "$P/bookpack_worker.py" /usr/share/bookos/bookpack_worker.py
+  install -m 755 "$P/bookos-packs.initd" /etc/init.d/bookos-packs
+  rc-update add bookos-packs default >/dev/null
 fi
 
 if [ "$PHONE" = 1 ]; then
@@ -189,7 +213,8 @@ EOF
   echo "==> USB networking safety net + boot diagnostics (/var/log/bookos-boot.txt)"
   # pmOS's NetworkManager profile should put 172.16.42.1 on usb0. If it hasn't
   # within 45 s, do it ourselves (same as pmOS's tethering dispatcher), so the
-  # developer can always get in. Runs in the background: inittab starts tty1
+  # developer can always get in. Same fallback as a cable replug after boot
+  # (bookos-usbnet, from phone-hw.sh). Runs in the background: inittab starts tty1
   # (bookOS) only after the default runlevel, which includes local.d, finishes.
   cat > /etc/local.d/bookos-usbnet.start <<'EOF'
 #!/bin/sh
@@ -205,9 +230,7 @@ EOF
       echo "NetworkManager configured usb0"
     else
       echo "usb0 NOT configured after 45 s: fallback (ip + unudhcpd)"
-      ip link set usb0 up
-      ip addr add 172.16.42.1/16 dev usb0
-      pgrep -x unudhcpd >/dev/null || unudhcpd -i usb0 -s 172.16.42.1 -c 172.16.42.2 &
+      /usr/local/sbin/bookos-usbnet --fix "45 s after boot"
     fi
     echo "== ip addr"; ip addr
     echo "== nmcli device"; nmcli device 2>&1

@@ -1,0 +1,14 @@
+/* bookOS Notes module (notes.js). Uses the base page's colour tokens and .row style. */
+
+.nt { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column;
+  padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
+  background: var(--paper); color: var(--ink); font-family: var(--ui); }
+.nt-bar { display: flex; align-items: center; gap: 10px; padding: 10px var(--pad) 6px; }
+.nt-back { border: 0; background: none; color: var(--ink); font-size: 30px; line-height: 1; padding: 0 8px 4px 0; }
+.nt-title { flex: 1; margin: 0; font: 400 1.35em var(--serif); }
+.nt-body { flex: 1; overflow-y: auto; padding: 4px var(--pad) 24px; }
+.nt-head { margin: 18px 2px 6px; color: var(--ink-2); font-size: .8em; font-weight: 600;
+  letter-spacing: .08em; text-transform: uppercase; }
+.nt-empty { color: var(--ink-3); margin: 8px 2px; font-size: .9em; }
+.nt-text { margin: 12px 2px 6px; font: 400 1.3em/1.35 var(--serif); }
+.nt-when { margin: 0 2px 18px; color: var(--ink-2); font-size: .9em; }

@@ -12,12 +12,25 @@
  * The reader (data-layer="reader") is special: Volume turns pages, Power
  * opens the toolbar. Touching the screen clears the highlight.
  *
+ * Volume wraps around: Down on the last item goes to the first, Up on the
+ * first to the last (nextIndex, tested with node: linux/tests/nav.test.js).
+ *
  * Power timing lives here, not in the shell: bookos.py only reports
  * bookosPowerDown() / bookosPowerUp(). Long press (not double press) because
  * a double press would delay every single selection by the double-press window.
  */
 (() => {
   "use strict";
+
+  // Next highlighted index in a list of n, wrapping around; -1 = nothing yet -> the first.
+  function nextIndex(at, n, dir) {
+    if (at < 0) return 0;
+    return (at + dir + n) % n;
+  }
+  if (typeof module !== "undefined") {   // node tests
+    module.exports = { nextIndex };
+    return;
+  }
 
   const LONG_PRESS_MS = 500;
   let cur = null;        // highlighted element
@@ -66,7 +79,7 @@
       return;
     }
     const at = list.indexOf(find(list));
-    setCur(list[at < 0 ? 0 : Math.max(0, Math.min(list.length - 1, at + dir))]);
+    setCur(list[nextIndex(at, list.length, dir)]);
   }
 
   function select() {

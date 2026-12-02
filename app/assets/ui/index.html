@@ -8,7 +8,9 @@
 <link rel="stylesheet" href="fieldguide.css">  <!-- optional feature module: field guide -->
 <link rel="stylesheet" href="phone.css">  <!-- optional feature module: calls -->
 <link rel="stylesheet" href="messages.css">  <!-- optional feature module: SMS (uses phone.css) -->
+<link rel="stylesheet" href="notes.css">  <!-- optional feature module: voice notes (hold Home) -->
 <link rel="stylesheet" href="commitment.css">  <!-- optional feature module: commitment tile + calendar -->
+<link rel="stylesheet" href="recap.css">  <!-- optional feature module: Recap + Who's who -->
 <link rel="stylesheet" href="keyboard.css">  <!-- on-screen keyboard component -->
 </head>
 <body>
@@ -91,6 +93,10 @@
     </div>
     <div class="toolbar-scrim" id="tb-scrim"></div>
     <div class="toolbar-bottom">
+      <div class="tb-chips">  <!-- recap.js shows these -->
+        <button type="button" class="tb-chip" id="tb-recap" hidden>Recap</button>
+        <button type="button" class="tb-chip" id="tb-people" hidden>Who’s who</button>
+      </div>
       <div class="seek-labels"><span id="seek-chapter"></span><span id="seek-pct"></span></div>
       <input type="range" id="seek" min="0" max="1000" step="1" aria-label="Position in book">
     </div>
@@ -149,6 +155,8 @@
 <script src="fieldguide.js"></script>  <!-- before phone.js: Back closes the guide first -->
 <script src="phone.js"></script>  <!-- optional feature module: calls (Linux + ModemManager) -->
 <script src="messages.js"></script>  <!-- optional feature module: SMS, 5 slots FIFO -->
+<script src="notes.js"></script>  <!-- optional feature module: voice notes (hold Home); before idle.js -->
+<script src="recap.js"></script>  <!-- optional feature module: Recap + Who's who (book packs) -->
 <script src="commitment.js"></script>  <!-- optional feature module: commitment tile + calendar -->
 <script src="idle.js"></script>  <!-- dim when idle, call guard; after phone.js (bookosCallState) -->
 <script src="keyboard.js"></script>  <!-- on-screen keyboard; last: its Back hook runs first -->  <!-- optional feature module: field guide (after bookos.js: uses its hooks) -->

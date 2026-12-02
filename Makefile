@@ -4,7 +4,7 @@
 S := scripts
 SSH_CFG := cache/ssh/config
 
-.PHONY: help all setup avd up rootfs deploy provision shell ssh-up ssh status stop down clean nuke os-build os-run os-books os-update os-ssh os-down app app-books app-kiosk vm-setup vm-up vm-ssh vm-desktop vm-down phone-tools phone-pit phone-lk2nd phone-build phone-flash phone-books phone-update phone-contacts phone-ssh phone-power phone-drain phone-sync phone-wifi phone-mobile phone-backup phone-restore check-private hooks calendar-setup fieldguide-data
+.PHONY: help all setup avd up rootfs deploy provision shell ssh-up ssh status stop down clean nuke os-build os-run os-books os-update os-ssh os-down app app-books app-kiosk vm-setup vm-up vm-ssh vm-desktop vm-down phone-tools phone-pit phone-lk2nd phone-build phone-flash phone-books phone-update phone-contacts phone-ssh phone-power phone-drain phone-notes-probe phone-notes-export phone-sync phone-wifi phone-mobile phone-backup phone-restore check-private hooks calendar-setup fieldguide-data
 
 help: ## Show this help
 	@awk 'BEGIN{FS=":.*## "} /^[a-z0-9-]+:.*## /{printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -124,6 +124,12 @@ phone-ssh: ## Phone: developer shell (ssh user@172.16.42.1)
 
 phone-power: ## Phone: what is using the CPU now (SECS=30 window; read-only; saved to logs/power)
 	@bash $(S)/phone.sh power
+
+phone-notes-probe: ## Phone: bookOS Notes hardware test: mic, speech-to-text, LLM speed (MODE=mic; asks first)
+	@bash $(S)/phone.sh notes-probe
+
+phone-notes-export: ## Phone: copy your voice notes to userdata/notes/<date>/ (SQLite + Markdown; read-only)
+	@bash $(S)/phone.sh notes-export
 
 phone-drain: ## Phone: battery drain logger (ACTION=start|stop|report; run unplugged)
 	@bash $(S)/phone.sh drain

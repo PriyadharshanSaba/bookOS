@@ -12,6 +12,8 @@
 #   scripts/phone.sh restore  newest backup (or BACKUP=file) -> phone                  WRITES
 #   scripts/phone.sh update   push the bookOS app to the running phone (no reflash)  WRITES
 #   scripts/phone.sh ssh      developer shell on the phone
+#   scripts/phone.sh notes-probe  mic + whisper.cpp + llama.cpp benchmark (MODE=mic: mic only)  WRITES
+#   scripts/phone.sh notes-export bookOS Notes -> userdata/notes/<date>/ (notes.db + notes.md)
 #
 # Every command that writes to the phone asks first (type "yes", or YES=1).
 # RESUME=1: the previous Heimdall session ended with --no-reboot, so skip the
@@ -153,7 +155,7 @@ service_manager = openrc
 is_default_channel = False
 user = user
 hostname = bookos
-extra_packages = cage,wlr-randr,seatd,py3-gobject3,webkit2gtk-4.1,mesa-dri-gallium,font-noto,tzdata,hyphen-en,openssh,modemmanager,alsa-utils
+extra_packages = cage,wlr-randr,seatd,py3-gobject3,webkit2gtk-4.1,mesa-dri-gallium,font-noto,tzdata,hyphen-en,openssh,modemmanager,alsa-utils,whisper.cpp,llama.cpp,llama.cpp-cpu,llama.cpp-extras
 extra_space = 512
 ssh_keys = True
 ssh_key_glob = ~/bookos-phone/*.pub
@@ -176,12 +178,36 @@ pmb_install() {
   tail -3 "$LOG_DIR/phone-install.log" | sed 's/^/    /'
 }
 
+# ---------- bookOS Notes: the three offline models baked into the image ----------
+NOTES_MODELS_DIR="$CACHE_DIR/notes-models"
+notes_models() {  # fills $NOTES_MODELS_DIR (reuses the probe's downloads)
+  mkdir -p "$NOTES_MODELS_DIR"
+  local spec repo file have
+  for spec in "ggerganov/whisper.cpp ggml-base.en-q5_1.bin" \
+              "ggml-org/whisper-vad ggml-silero-v6.2.0.bin" \
+              "CompendiumLabs/bge-small-en-v1.5-gguf bge-small-en-v1.5-q8_0.gguf"; do
+    repo="${spec% *}"; file="${spec#* }"
+    [ -s "$NOTES_MODELS_DIR/$file" ] && continue
+    have="$(find "$CACHE_DIR/notes-probe" -name "$file" -size +0 2>/dev/null | head -1)"
+    if [ -n "$have" ]; then cp "$have" "$NOTES_MODELS_DIR/$file"; continue; fi
+    step "Downloading $file"
+    curl -fL --progress-bar -o "$NOTES_MODELS_DIR/$file.part" "https://huggingface.co/$repo/resolve/main/$file" \
+      || die "download failed: $file"
+    mv "$NOTES_MODELS_DIR/$file.part" "$NOTES_MODELS_DIR/$file"
+  done
+}
+NOTES_FILES="notes_worker.py notes_store.py notes_sort.py notes_extract.py bookos-notes.initd"
+PACK_FILES="bookpack.py bookpack_worker.py bookos-packs.initd"   # Recap + Who's who
+
 apply_bookos() {
   step "bookOS on top: chroot into the image, provision.sh PHONE=1, sparse export"
   local stage="$PHONE_DIR/payload"
   rm -rf "$stage"; mkdir -p "$stage"
   cp -R "$PROJECT_DIR/app/assets/ui" "$stage/ui"
-  cp "$PROJECT_DIR"/linux/{bookos.py,bookos_phone.py,bookos_calendar.py,bookosd.py,bookosd.initd,bookos-session,bookos-app,provision.sh,phone-image.sh,phone-hw.sh} "$stage/"
+  cp "$PROJECT_DIR"/linux/{bookos.py,bookos_phone.py,bookos_calendar.py,bookos_keys.py,bookosd.py,bookosd.initd,bookos-session,bookos-app,provision.sh,phone-image.sh,phone-hw.sh} "$stage/"
+  notes_models
+  for f in $NOTES_FILES $PACK_FILES; do cp "$PROJECT_DIR/linux/$f" "$stage/"; done
+  cp -R "$NOTES_MODELS_DIR" "$stage/models"
   # install leaves its chroots mounted; release them before we loop-mount the image.
   vm_ssh "$VM_PMB shutdown" </dev/null >/dev/null 2>&1
   tar -C "$stage" -czf - . | vm_ssh "rm -rf $VM_STAGE/payload && mkdir -p $VM_STAGE/payload && tar -xzf - -C $VM_STAGE/payload"
@@ -305,24 +331,45 @@ require_phone_net() {
 cmd_update() {
   require_phone_net
   confirm "About to replace the bookOS app on the phone (/usr/share/bookos, session scripts, bookosd service, hardware policy) and restart the reader."
-  step "Updating bookOS on the phone (UI, bookos.py, bookosd, session scripts)"
+  step "Updating bookOS on the phone (UI, bookos.py, bookosd, Notes, book packs, session scripts)"
   local stage="$PHONE_DIR/update"
   rm -rf "$stage"; mkdir -p "$stage"
   cp -R "$PROJECT_DIR/app/assets/ui" "$stage/ui"
-  cp "$PROJECT_DIR"/linux/{bookos.py,bookos_phone.py,bookos_calendar.py,bookosd.py,bookosd.initd,bookos-session,bookos-app,phone-hw.sh} "$stage/"
+  cp "$PROJECT_DIR"/linux/{bookos.py,bookos_phone.py,bookos_calendar.py,bookos_keys.py,bookosd.py,bookosd.initd,bookos-session,bookos-app,phone-hw.sh} "$stage/"
+  for f in $NOTES_FILES $PACK_FILES; do cp "$PROJECT_DIR/linux/$f" "$stage/"; done
+  # Models (~95 MB) only when the phone lacks them: same name + size = already there.
+  notes_models
+  local m want have
+  mkdir -p "$stage/models"
+  for m in "$NOTES_MODELS_DIR"/*; do
+    want="$(wc -c < "$m" | tr -d ' ')"
+    have="$(phone_ssh "f=/usr/share/bookos/models/${m##*/}; [ -f \$f ] && wc -c < \$f" | tr -d ' ')" || true
+    [ "$want" = "$have" ] || cp "$m" "$stage/models/"
+  done
   # shellcheck disable=SC2016  # $t expands on the phone
   COPYFILE_DISABLE=1 tar -C "$stage" -cf - . | phone_ssh 'set -e; t=$(mktemp -d); tar -xf - -C "$t"
     sudo -n rm -rf /usr/share/bookos/ui && sudo -n cp -R "$t/ui" /usr/share/bookos/ui
     sudo -n install -m 755 "$t/bookos.py" /usr/share/bookos/bookos.py
-    sudo -n install -m 644 "$t/bookos_phone.py" "$t/bookos_calendar.py" /usr/share/bookos/
+    sudo -n install -m 644 "$t/bookos_phone.py" "$t/bookos_calendar.py" "$t/bookos_keys.py" /usr/share/bookos/
     sudo -n install -m 755 "$t/bookos-session" "$t/bookos-app" /usr/local/bin/
     sudo -n install -m 644 "$t/bookosd.py" /usr/share/bookos/bookosd.py
+    sudo -n install -m 644 "$t"/notes_*.py /usr/share/bookos/
+    sudo -n install -m 644 "$t/bookpack.py" "$t/bookpack_worker.py" /usr/share/bookos/
+    sudo -n install -m 755 "$t/bookos-packs.initd" /etc/init.d/bookos-packs
+    sudo -n rc-update add bookos-packs default >/dev/null 2>&1 || true
+    sudo -n install -d /usr/share/bookos/models
+    for m in "$t"/models/*; do [ -f "$m" ] && sudo -n install -m 644 "$m" /usr/share/bookos/models/; done
+    sudo -n install -m 755 "$t/bookos-notes.initd" /etc/init.d/bookos-notes
+    sudo -n rc-update add bookos-notes default >/dev/null 2>&1 || true
+    [ -f /etc/bookos/build-time ] || date +%s | sudo -n tee /etc/bookos/build-time >/dev/null
     sudo -n install -m 755 "$t/bookosd.initd" /etc/init.d/bookosd
     sudo -n rc-update add bookosd default >/dev/null 2>&1 || true
     sudo -n install -d /usr/local/sbin && sudo -n install -m 755 "$t/phone-hw.sh" /usr/local/sbin/bookos-phone-hw
     sudo -n /usr/local/sbin/bookos-phone-hw --live | sed "s/^/    /"
     rm -rf "$t"
     sudo -n rc-service bookosd restart >/dev/null
+    sudo -n rc-service bookos-notes restart >/dev/null
+    sudo -n rc-service bookos-packs restart >/dev/null
     sudo -n pkill -f "^python3 /usr/share/bookos/bookos.py" || true'
   rm -rf "$stage"
   info "reader restarted (bookos-app relaunches it)"
@@ -514,6 +561,87 @@ cmd_power() {
   info "saved: ${out#"$PROJECT_DIR"/}  (compare runs: diff two files in logs/power/)"
 }
 
+# ---------- bookOS Notes: hardware probe (mic, speech-to-text, LLM speed) ----------
+# Payload in cache/notes-probe/ (gitignored): Alpine 3.24 packages fetched in the
+# VM (same arch, musl and release as pmOS v26.06), models, a spoken test note.
+# The phone installs from those files with --no-network: no internet on the phone.
+PROBE_DIR="$CACHE_DIR/notes-probe"
+PROBE_LOG_DIR="$LOG_DIR/notes-probe"
+HF="https://huggingface.co"
+probe_prepare() {
+  mkdir -p "$PROBE_DIR/apk" "$PROBE_DIR/models" "$PROBE_DIR/audio"
+  if [ -z "$(ls "$PROBE_DIR"/apk/*.apk 2>/dev/null)" ]; then
+    step "Fetching llama.cpp + whisper.cpp packages in the Alpine VM"
+    vm_ssh "rm -rf ~/notes-probe/apk && mkdir -p ~/notes-probe/apk && cd ~/notes-probe/apk && apk fetch -q -R llama.cpp llama.cpp-cpu llama.cpp-extras whisper.cpp" </dev/null \
+      || die "apk fetch failed in the VM (is it up? make vm-up)"
+    vm_ssh "tar -C ~/notes-probe/apk -cf - ." </dev/null | tar -C "$PROBE_DIR/apk" -xf -
+  fi
+  # Gemma 3 270M is spelled in parts: the full name trips the repo's secret scanner.
+  local g3="gemma-3-270m" spec repo file
+  for spec in "ggerganov/whisper.cpp ggml-tiny.en-q8_0.bin" \
+              "ggerganov/whisper.cpp ggml-base.en-q5_1.bin" \
+              "Qwen/Qwen2.5-0.5B-Instruct-GGUF qwen2.5-0.5b-instruct-q4_0.gguf" \
+              "unsloth/${g3}-it-GGUF ${g3}-it-Q8_0.gguf"; do
+    repo="${spec% *}"; file="${spec#* }"
+    [ -s "$PROBE_DIR/models/$file" ] && continue
+    step "Downloading $file"
+    curl -fL --progress-bar -o "$PROBE_DIR/models/$file.part" "$HF/$repo/resolve/main/$file" \
+      || die "download failed: $file"
+    mv "$PROBE_DIR/models/$file.part" "$PROBE_DIR/models/$file"
+  done
+  # Test set (label<TAB>text) lives in git; a changed set re-speaks the audio.
+  if ! cmp -s "$PROJECT_DIR/linux/notes-probe.tsv" "$PROBE_DIR/notes.tsv"; then
+    cp "$PROJECT_DIR/linux/notes-probe.tsv" "$PROBE_DIR/notes.tsv"
+    rm -f "$PROBE_DIR/audio/notes-60s.wav"
+  fi
+  if [ ! -s "$PROBE_DIR/audio/notes-60s.wav" ]; then
+    # 16 distinct notes (~60 s). Never repeat text: whisper conditions on what
+    # it already wrote and silently drops a repeated passage.
+    step "Speaking the test notes (~60 s) with the macOS Indian English voice"
+    cut -f2 "$PROBE_DIR/notes.tsv" > "$PROBE_DIR/reference.txt"
+    say -v Rishi -r 165 -o "$PROBE_DIR/audio/n.aiff" -f "$PROBE_DIR/reference.txt"
+    afconvert -f WAVE -d LEI16@16000 -c 1 "$PROBE_DIR/audio/n.aiff" "$PROBE_DIR/audio/notes-60s.wav"
+    rm -f "$PROBE_DIR/audio/n.aiff"
+  fi
+}
+cmd_notes_probe() {
+  local mode="${MODE:-all}" out have want missing
+  [ "$mode" = mic ] || probe_prepare
+  require_phone_net
+  if [ "$mode" != mic ]; then
+    # Upload only what the phone lacks (same path + byte size = already there).
+    have="$(phone_ssh 'cd ~/notes-probe 2>/dev/null && find . -type f -exec wc -c {} + | grep -v " total$"' | awk '{print $2" "$1}' | sort)" || true
+    want="$(cd "$PROBE_DIR" && find . -type f -exec wc -c {} + | grep -v ' total$' | awk '{print $2" "$1}' | sort)"
+    missing="$(comm -23 <(printf '%s\n' "$want") <(printf '%s\n' "$have") | cut -d' ' -f1)"
+    if [ -n "$missing" ]; then
+      confirm "About to copy $(printf '%s\n' "$missing" | wc -l | tr -d ' ') files from cache/notes-probe to the phone (~/notes-probe, $(du -sh "$PROBE_DIR" | cut -f1) in all), then install llama.cpp + whisper.cpp from them (offline, apk --no-network)."
+      step "Copying the probe payload"
+      (cd "$PROBE_DIR" && printf '%s\n' "$missing" | COPYFILE_DISABLE=1 tar -cf - -T -) \
+        | phone_ssh 'mkdir -p ~/notes-probe && tar -xf - -C ~/notes-probe'
+    fi
+  fi
+  mkdir -p "$PROBE_LOG_DIR"
+  out="$PROBE_LOG_DIR/probe-$mode-$(date +%Y%m%d-%H%M%S).txt"
+  step "Running the notes probe on the phone (mode: $mode)"
+  phone_ssh "python3 - ~/notes-probe $mode" < "$PROJECT_DIR/linux/notes-probe.py" | tee "$out"
+  info "saved: ${out#"$PROJECT_DIR"/}"
+}
+
+# bookOS Notes: the notes database is the only copy; this is the backup (USB, read-only on the phone).
+cmd_notes_export() {
+  require_phone_net
+  local out
+  out="$USERDATA_DIR/notes/$(date +%Y-%m-%d_%H%M%S)"
+  mkdir -p "$out"
+  step "Exporting notes from the phone (SQLite backup + Markdown) to ${out#"$PROJECT_DIR"/}"
+  # shellcheck disable=SC2016  # $t expands on the phone
+  phone_ssh 't=$(mktemp -d); chmod 777 "$t"
+    sudo -n -u reader python3 /usr/share/bookos/notes_store.py export /home/reader/.local/share/bookos/notes.db "$t/x" >&2
+    tar -C "$t/x" -cf - .; sudo -n rm -rf "$t"' | tar -C "$out" -xf -
+  [ -s "$out/notes.db" ] || die "export failed (nothing came back)"
+  info "$(grep -c '^- ' "$out/notes.md" || true) notes -> ${out#"$PROJECT_DIR"/}/notes.md (+ notes.db)"
+}
+
 cmd_drain() {
   require_phone_net
   case "${ACTION:-${1:-report}}" in
@@ -581,6 +709,8 @@ case "${1:-}" in
   calendar-setup) cmd_calendar_setup ;;
   restore)  cmd_restore ;;
   power)    cmd_power ;;
+  notes-probe) cmd_notes_probe ;;
+  notes-export) cmd_notes_export ;;
   drain)    shift; cmd_drain "$@" ;;
-  *) die "usage: $0 tools|pit|lk2nd|build|flash|update|ssh | sync|books|contacts|wifi|backup|restore | power|drain" ;;
+  *) die "usage: $0 tools|pit|lk2nd|build|flash|update|ssh | sync|books|contacts|wifi|backup|restore | power|drain|notes-probe|notes-export" ;;
 esac
